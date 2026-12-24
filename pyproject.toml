@@ -1,0 +1,10 @@
+[project]
+name = "paperart-clicker"
+version = "0.1.0"
+description = "Modular A4 paper keycap clicker net generator with geometric validation and pluggable design skins."
+requires-python = ">=3.11"
+dependencies = []
+
+[tool.paperart]
+default-spec = "specs/clicker_1x4.json"
+default-design = "poc_blank"

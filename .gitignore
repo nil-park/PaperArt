@@ -1,0 +1,14 @@
+# Generated outputs
+dist/
+
+# Python cache & packaging
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+
+# Temp & local environment
+*.preview.html
+config/*.local.json
+.DS_Store
+Thumbs.db
