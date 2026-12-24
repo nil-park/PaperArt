@@ -136,7 +136,7 @@ class BaseTopCtx:
     margin_right: float
     margin_top: float
     margin_bottom: float
-    extra: dict[str, str] = field(default_factory=dict)
+    extra: dict[str, str] = field(default_factory=dict[str, str])
 
     def embed_image(
         self,
@@ -153,7 +153,7 @@ class BaseTopCtx:
 class SpringCtx:
     """Normalized local frame (0, 0) .. (length, width) in mm regardless of page orientation."""
 
-    index: int          # 0-based keycap slot
+    index: int  # 0-based keycap slot
     pair: Literal["A", "B"]
     name: str
     width: float

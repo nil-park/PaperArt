@@ -1,0 +1,11 @@
+# Generated / local-only
+dist/
+presets/local/
+assets/local/
+
+# Tooling
+.venv/
+.pytest_cache/
+.ruff_cache/
+__pycache__/
+node_modules/

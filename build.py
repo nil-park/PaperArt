@@ -10,13 +10,14 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT / "src"))
 
-from paperart.designs import list_designs, load_design  # noqa: E402
-from paperart.designs.preset import validate_safe_name  # noqa: E402
-from paperart.layout import build_sheets  # noqa: E402
-from paperart.printer import default_printer_name, print_pages  # noqa: E402
-from paperart.render import build_print_html, render_pdf, render_png  # noqa: E402
-from paperart.spec import load_spec  # noqa: E402
-from paperart.validate import validate_layout  # noqa: E402
+from paperart.designs import list_designs, load_design
+from paperart.designs.base import DesignSkin
+from paperart.designs.preset import validate_safe_name
+from paperart.layout import SheetBundle, build_sheets
+from paperart.printer import default_printer_name, print_pages
+from paperart.render import build_print_html, render_pdf, render_png
+from paperart.spec import ClickerSpec, load_spec
+from paperart.validate import validate_layout
 
 _GENERATED_PAGE_RE = re.compile(r"^page\d+(_\d+dpi)?\.(svg|png)$")
 
@@ -28,7 +29,9 @@ def parse_args() -> argparse.Namespace:
         nargs="*",
         help="Design ID(s) or file paths (e.g. poc_blank, example_classic, my_bundle/variant_a).",
     )
-    ap.add_argument("--list", action="store_true", help="List all available skins, presets, and local bundle variants.")
+    ap.add_argument(
+        "--list", action="store_true", help="List all available skins, presets, and local bundle variants."
+    )
     ap.add_argument("--spec", default="specs/clicker_1x4.json", help="Path to JSON dimension spec.")
     ap.add_argument("--design", default=None, help="Design ID or path (alias for positional target).")
     ap.add_argument("--out", default=None, help="Output directory (single target only; defaults to dist/<slug>).")
@@ -53,7 +56,14 @@ def _clean_previous_outputs(out_dir: Path, slug: str) -> None:
             item.unlink()
 
 
-def _write_and_export(spec, skin, target: str, slug: str, sheets, args: argparse.Namespace) -> None:
+def _write_and_export(
+    spec: ClickerSpec,
+    skin: DesignSkin,
+    target: str,
+    slug: str,
+    sheets: SheetBundle,
+    args: argparse.Namespace,
+) -> None:
     dist_root = (ROOT / "dist").resolve()
     if args.out:
         out_dir = Path(args.out).resolve()
@@ -79,7 +89,9 @@ def _write_and_export(spec, skin, target: str, slug: str, sheets, args: argparse
         f"  Keycap   : {spec.keycap.width_mm:g} x {spec.keycap.width_mm:g} x {spec.keycap.height_mm:g} mm "
         f"(hole {spec.base.hole_mm:g} mm, clearance {spec.clearance_per_side_mm:g} mm/side)"
     )
-    print(f"  Spring   : {spec.spring.width_mm:g} x {spec.spring.length_mm:g} mm ({spec.spring.cells} cells x 8 strips)")
+    print(
+        f"  Spring   : {spec.spring.width_mm:g} x {spec.spring.length_mm:g} mm ({spec.spring.cells} cells x 8 strips)"
+    )
     print(f"  SVG/HTML : {out_dir}")
 
     if args.pdf:
@@ -128,18 +140,27 @@ def main() -> int:
         return 1
 
     # Preflight every target before writing files or sending any print job.
-    prepared = []
+    prepared: list[tuple[ClickerSpec, DesignSkin, str, str, SheetBundle]] = []
     seen_slugs: dict[str, str] = {}
     spec = load_spec(args.spec)
     for target in targets:
         skin = load_design(target)
         slug = validate_safe_name(getattr(skin, "output_slug", skin.name), "output directory name")
         if slug in seen_slugs:
-            print(f"[ERROR] Output slug collision '{slug}' between '{seen_slugs[slug]}' and '{target}'.", file=sys.stderr)
+            print(
+                f"[ERROR] Output slug collision '{slug}' between '{seen_slugs[slug]}' and '{target}'.", file=sys.stderr
+            )
             return 1
         seen_slugs[slug] = target
         sheets = build_sheets(spec, skin)
-        report = validate_layout(spec, sheets.base_net, sheets.keycaps, sheets.p1_springs, sheets.p2_springs)
+        report = validate_layout(
+            spec,
+            sheets.base_net,
+            sheets.keycaps,
+            sheets.p1_springs,
+            sheets.p2_springs,
+            bleed=sheets.bleed_mm,
+        )
         for w in report.warnings:
             print(f"[WARN] ({target}) {w}")
         if not report.ok:

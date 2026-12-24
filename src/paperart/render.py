@@ -32,10 +32,7 @@ def _strip_xml_decl(svg: str) -> str:
 
 def build_print_html(spec: ClickerSpec, title: str, pages_svg: list[str] | tuple[str, ...]) -> str:
     pw, ph = spec.page.width_mm, spec.page.height_mm
-    sections = "\n".join(
-        f'  <section class="page">\n{_strip_xml_decl(svg)}\n  </section>'
-        for svg in pages_svg
-    )
+    sections = "\n".join(f'  <section class="page">\n{_strip_xml_decl(svg)}\n  </section>' for svg in pages_svg)
     return f"""<!DOCTYPE html>
 <html lang="ko">
 <head>
@@ -98,8 +95,8 @@ def _build_single_page_html(spec: ClickerSpec, svg: str) -> str:
     pw, ph = spec.page.width_mm, spec.page.height_mm
     return (
         '<!DOCTYPE html><html lang="ko"><head><meta charset="UTF-8">'
-        f'<style>*{{margin:0;padding:0;}}html,body{{width:{pw:g}mm;height:{ph:g}mm;background:#fff;overflow:hidden;}}'
-        f'svg{{display:block;width:{pw:g}mm;height:{ph:g}mm;}}</style></head>'
+        f"<style>*{{margin:0;padding:0;}}html,body{{width:{pw:g}mm;height:{ph:g}mm;background:#fff;overflow:hidden;}}"
+        f"svg{{display:block;width:{pw:g}mm;height:{ph:g}mm;}}</style></head>"
         f"<body>{_strip_xml_decl(svg)}</body></html>"
     )
 

@@ -1,0 +1,16 @@
+{
+  "include": ["src", "tests", "build.py"],
+  "extraPaths": ["src"],
+  "exclude": [
+    "**/node_modules",
+    "**/__pycache__",
+    "**/.*",
+    ".venv",
+    "dist",
+    "presets/local",
+    "assets/local"
+  ],
+  "pythonVersion": "3.13",
+  "typeCheckingMode": "strict",
+  "reportMissingImports": true
+}

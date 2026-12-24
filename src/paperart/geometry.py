@@ -13,8 +13,8 @@ Segment = tuple[Point, Point]
 
 @dataclass(frozen=True)
 class TabPoly:
-    code: str            # e.g. "A1", "B1", "NW"
-    kind: str            # "corner" | "bottom" | "keycap_corner"
+    code: str  # e.g. "A1", "B1", "NW"
+    kind: str  # "corner" | "bottom" | "keycap_corner"
     points: tuple[Point, ...]
     label_pos: Point
     label: str
@@ -22,7 +22,7 @@ class TabPoly:
 
 @dataclass(frozen=True)
 class PanelPlacement:
-    part: str            # "keycap_top" | "keycap_wall" | "base_top" | "base_wall" | "base_bottom"
+    part: str  # "keycap_top" | "keycap_wall" | "base_top" | "base_wall" | "base_bottom"
     index: int | None
     side: Side | None
     width: float
@@ -43,8 +43,8 @@ class BaseNet:
     top_y: float
     outer_contour: tuple[Point, ...]
     fold_segments: tuple[Segment, ...]
-    holes: tuple[HoleRect, ...]            # page coords
-    local_holes: tuple[HoleRect, ...]      # local coords relative to top panel
+    holes: tuple[HoleRect, ...]  # page coords
+    local_holes: tuple[HoleRect, ...]  # local coords relative to top panel
     spring_guides: tuple[tuple[int, float, float, float], ...]  # (idx, cx, cy, size)
     tabs: tuple[TabPoly, ...]
     panels: tuple[PanelPlacement, ...]
@@ -65,9 +65,9 @@ class KeycapNet:
 
 @dataclass(frozen=True)
 class SpringStripNet:
-    index: int           # 0-based keycap slot
-    pair: str            # "A" | "B"
-    name: str            # e.g. "S1-A"
+    index: int  # 0-based keycap slot
+    pair: str  # "A" | "B"
+    name: str  # e.g. "S1-A"
     x: float
     y: float
     width: float
@@ -178,7 +178,12 @@ def build_base_net(spec: ClickerSpec, x0: float, y0: float, bleed: float = 0.0) 
     a4 = TabPoly(
         "A4",
         "corner",
-        ((x_r_wall, y_top_end), (x_c_tab_r, y_top_end + ctp), (x_c_tab_r, y_b_wall_end - ctp), (x_r_wall, y_b_wall_end)),
+        (
+            (x_r_wall, y_top_end),
+            (x_c_tab_r, y_top_end + ctp),
+            (x_c_tab_r, y_b_wall_end - ctp),
+            (x_r_wall, y_b_wall_end),
+        ),
         ((x_r_wall + x_c_tab_r) / 2.0, y_top_end + h / 2.0),
         "A4",
     )

@@ -7,7 +7,7 @@ import mimetypes
 import re
 from html import escape
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from ..svg import fmt
 from .base import Side, embed_image_rect
@@ -59,11 +59,7 @@ def shaded_wall(w: float, h: float, top_color: str, bottom_color: str, bleed: fl
     bh = total_h / n_bands
     for i in range(n_bands):
         u = i / (n_bands - 1)
-        col = "#{:02x}{:02x}{:02x}".format(
-            round(t_rgb[0] + (b_rgb[0] - t_rgb[0]) * u),
-            round(t_rgb[1] + (b_rgb[1] - t_rgb[1]) * u),
-            round(t_rgb[2] + (b_rgb[2] - t_rgb[2]) * u),
-        )
+        col = f"#{round(t_rgb[0] + (b_rgb[0] - t_rgb[0]) * u):02x}{round(t_rgb[1] + (b_rgb[1] - t_rgb[1]) * u):02x}{round(t_rgb[2] + (b_rgb[2] - t_rgb[2]) * u):02x}"
         parts.append(
             f'<rect x="{fmt(-bleed)}" y="{fmt(y_start + i * bh)}" '
             f'width="{fmt(w + 2 * bleed)}" height="{fmt(bh + 0.06)}" '
@@ -127,10 +123,12 @@ def circle_letter_top(
         [
             solid_panel(w, h, bg_color, bleed=bleed),
             f'<circle cx="{fmt(cx)}" cy="{fmt(cy)}" r="{fmt(r)}" fill="#ffffff" stroke="#1a1a1a" stroke-width="{fmt(stroke_w)}"/>',
-            f'<text x="{fmt(cx)}" y="{fmt(cy + font_size * 0.04)}" '
-            f'font-family="Malgun Gothic, Arial, sans-serif" font-weight="900" font-size="{fmt(font_size)}" '
-            f'text-anchor="middle" dominant-baseline="central" '
-            f'fill="{lc}" stroke="#1a1a1a" stroke-width="{fmt(stroke_w * 0.55)}" paint-order="stroke">{safe_letter}</text>',
+            (
+                f'<text x="{fmt(cx)}" y="{fmt(cy + font_size * 0.04)}" '
+                f'font-family="Malgun Gothic, Arial, sans-serif" font-weight="900" font-size="{fmt(font_size)}" '
+                f'text-anchor="middle" dominant-baseline="central" '
+                f'fill="{lc}" stroke="#1a1a1a" stroke-width="{fmt(stroke_w * 0.55)}" paint-order="stroke">{safe_letter}</text>'
+            ),
         ]
     )
 
@@ -194,9 +192,15 @@ def icon_panel(
     inset = float(cfg.get("inset_mm", 0.0))
     ix, iy = inset, inset
     iw, ih = max(0.1, w - 2.0 * inset), max(0.1, h - 2.0 * inset)
-    fit = str(cfg.get("fit", "contain"))
+    fit_raw = str(cfg.get("fit", "contain"))
+    if fit_raw not in ("cover", "contain", "stretch"):
+        raise ValueError(f"Unsupported fit mode: '{fit_raw}'")
+    fit: Literal["cover", "contain", "stretch"] = fit_raw
     pixelated = bool(cfg.get("pixelated", False))
-    tokens = {str(k): validate_hex_color(v, f"icon.tokens.{k}") if str(v).startswith("#") else str(v) for k, v in cfg.get("tokens", {}).items()}
+    tokens = {
+        str(k): validate_hex_color(v, f"icon.tokens.{k}") if str(v).startswith("#") else str(v)
+        for k, v in cfg.get("tokens", {}).items()
+    }
     if icon_path.suffix.lower() == ".svg":
         parts.append(_embed_templated_svg(icon_path, ix, iy, iw, ih, tokens, fit=fit, pixelated=pixelated))
     else:

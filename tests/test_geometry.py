@@ -14,12 +14,12 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from paperart.designs import load_design  # noqa: E402
-from paperart.designs.base import BaseSkin, BaseTopCtx, PanelCtx, ThemeStyle  # noqa: E402
-from paperart.layout import build_sheets  # noqa: E402
-from paperart.spec import load_spec  # noqa: E402
-from paperart.svg import rect  # noqa: E402
-from paperart.validate import validate_layout  # noqa: E402
+from paperart.designs import load_design
+from paperart.designs.base import BaseSkin, BaseTopCtx, PanelCtx, ThemeStyle
+from paperart.layout import build_sheets
+from paperart.spec import load_spec
+from paperart.svg import rect
+from paperart.validate import validate_layout
 
 
 def _apply_transform(tf: str, px: float, py: float) -> tuple[float, float]:
@@ -193,6 +193,7 @@ class PaperArtTests(unittest.TestCase):
             p0 = _apply_transform(p.transform, 0.0, 0.0)
             p1 = _apply_transform(p.transform, p.width, 0.0)
             pb = _apply_transform(p.transform, 0.0, p.height)
+            assert p.side is not None
             e0, e1, eb = expected_hinges[p.side]
             for got, exp in ((p0, e0), (p1, e1), (pb, eb)):
                 self.assertAlmostEqual(got[0], exp[0], places=4)
@@ -231,7 +232,7 @@ class PaperArtTests(unittest.TestCase):
             root = ET.fromstring(svg_text)
             for g in root.findall(".//svg:g", ns_svg):
                 gid = g.attrib.get("id", "")
-                if gid == "base-net" or gid.startswith("keycap-") or gid.startswith("spring-"):
+                if gid == "base-net" or gid.startswith(("keycap-", "spring-")):
                     for el in g.findall(".//svg:text", ns_svg):
                         if el.text:
                             all_art_texts.append(el.text)
@@ -259,7 +260,10 @@ class PaperArtTests(unittest.TestCase):
         ns_svg = {"svg": "http://www.w3.org/2000/svg"}
         p1_root = ET.fromstring(self.sheets.pages_svg[0])
         cuts_group = p1_root.find(".//svg:g[@id='springs-p1-cuts']", ns_svg)
-        self.assertIsNotNone(cuts_group)
+        assert cuts_group is not None
+        # All halos precede all cut strokes so T-junction halos never break outer cut lines
+        sp_classes = [el.attrib.get("class") for el in cuts_group]
+        self.assertEqual(sp_classes, sorted(sp_classes, key=lambda c: 0 if c == "cut-halo" else 1))
         cut_rects = [r for r in cuts_group.findall("./svg:rect", ns_svg) if r.attrib.get("class") == "cut"]
         cut_lines = [l for l in cuts_group.findall("./svg:line", ns_svg) if l.attrib.get("class") == "cut"]
         self.assertEqual(len(cut_rects), 1)
@@ -282,14 +286,16 @@ class PaperArtTests(unittest.TestCase):
         try:
             bad = load_spec(tmp_path)
             bad_sheets = build_sheets(bad, self.skin)
-            rep = validate_layout(bad, bad_sheets.base_net, bad_sheets.keycaps, bad_sheets.p1_springs, bad_sheets.p2_springs)
+            rep = validate_layout(
+                bad, bad_sheets.base_net, bad_sheets.keycaps, bad_sheets.p1_springs, bad_sheets.p2_springs
+            )
             self.assertFalse(rep.ok)
             self.assertTrue(any("odd" in e for e in rep.errors))
         finally:
             tmp_path.unlink(missing_ok=True)
 
     def test_keycaps_zero_gap_shared_cuts_and_bleed(self) -> None:
-        from paperart.validate import _check_tabs_disjoint
+        from paperart.validate import check_tabs_disjoint
 
         keycaps = self.sheets.keycaps
         span = self.spec.keycap.net_span_mm
@@ -299,20 +305,22 @@ class PaperArtTests(unittest.TestCase):
         # All tabs across all keycaps in the zero-gap row must stay strictly disjoint
         all_tabs = [t for kc in keycaps for t in kc.tabs]
         tab_errors: list[str] = []
-        _check_tabs_disjoint("keycap-row", all_tabs, tab_errors)
+        check_tabs_disjoint("keycap-row", all_tabs, tab_errors)
         self.assertEqual(tab_errors, [])
         # Single outer closed cut path + exactly N-1 interior shared vertical cut lines
         ns_svg = {"svg": "http://www.w3.org/2000/svg"}
         p1_root = ET.fromstring(self.sheets.pages_svg[0])
         cuts_group = p1_root.find(".//svg:g[@id='keycaps-cuts']", ns_svg)
-        self.assertIsNotNone(cuts_group)
+        assert cuts_group is not None
+        kc_classes = [el.attrib.get("class") for el in cuts_group]
+        self.assertEqual(kc_classes, sorted(kc_classes, key=lambda c: 0 if c == "cut-halo" else 1))
         cut_paths = [p for p in cuts_group.findall("./svg:path", ns_svg) if p.attrib.get("class") == "cut"]
         cut_lines = [l for l in cuts_group.findall("./svg:line", ns_svg) if l.attrib.get("class") == "cut"]
         self.assertEqual(len(cut_paths), 1)
         self.assertEqual(len(cut_lines), len(keycaps) - 1)
         for kc in keycaps:
             kc_group = p1_root.find(f".//svg:g[@id='keycap-{kc.index + 1}']", ns_svg)
-            self.assertIsNotNone(kc_group)
+            assert kc_group is not None
             self.assertEqual([e for e in kc_group.iter() if e.attrib.get("class") == "cut"], [])
         # Shared E/W edges carry bleed=0 while unshared outer edges retain bleed=1.0
         custom = build_sheets(self.spec, DummyColorSkin())
@@ -350,9 +358,7 @@ class PaperArtTests(unittest.TestCase):
         skin = load_design("example_classic")
         for spec in (self.spec, large):
             sheets = build_sheets(spec, skin)
-            rep = validate_layout(
-                spec, sheets.base_net, sheets.keycaps, sheets.p1_springs, sheets.p2_springs
-            )
+            rep = validate_layout(spec, sheets.base_net, sheets.keycaps, sheets.p1_springs, sheets.p2_springs)
             self.assertTrue(rep.ok, msg=f"example_classic/{spec.name}: {rep.errors}")
             for svg_text in sheets.pages_svg:
                 root = ET.fromstring(svg_text)
@@ -406,7 +412,14 @@ class PaperArtTests(unittest.TestCase):
                     "red": {
                         "title": "Demo Red",
                         "keycaps": [
-                            {"top": {"type": "icon", "bg_color": "#ffffff", "path": "icons/dot.svg", "tokens": {"dot_color": "#cc0000"}}}
+                            {
+                                "top": {
+                                    "type": "icon",
+                                    "bg_color": "#ffffff",
+                                    "path": "icons/dot.svg",
+                                    "tokens": {"dot_color": "#cc0000"},
+                                }
+                            }
                         ],
                     }
                 },
@@ -419,16 +432,58 @@ class PaperArtTests(unittest.TestCase):
             self.assertIn("data:image/svg+xml;base64,", sheets.pages_svg[0])
             ET.fromstring(sheets.pages_svg[0])
 
+    def test_validate_uses_effective_bleed_and_rejects_negative(self) -> None:
+        from paperart.designs.preset import PresetSkin
+
+        huge_bleed_skin = PresetSkin(
+            {
+                "name": "huge_bleed",
+                "style": {"bleed_mm": 20.0},
+                "keycaps": [{"top": {"type": "solid", "color": "#ff0000"}}],
+            }
+        )
+        huge_sheets = build_sheets(self.spec, huge_bleed_skin)
+        # Compact 1-page rejects bleed=20 overlap, so build_sheets falls back to 2 pages;
+        # forcing validate_layout on compact geometry or negative bleed must fail explicitly.
+        neg_rep = validate_layout(
+            self.spec,
+            self.sheets.base_net,
+            self.sheets.keycaps,
+            self.sheets.p1_springs,
+            self.sheets.p2_springs,
+            bleed=-1.0,
+        )
+        self.assertFalse(neg_rep.ok)
+        self.assertTrue(any("non-negative" in e for e in neg_rep.errors))
+        huge_rep_on_compact = validate_layout(
+            self.spec,
+            self.sheets.base_net,
+            self.sheets.keycaps,
+            self.sheets.p1_springs,
+            self.sheets.p2_springs,
+            bleed=huge_sheets.bleed_mm,
+        )
+        self.assertFalse(huge_rep_on_compact.ok)
+        self.assertEqual(len(huge_sheets.pages_svg), 2)
+
     def test_single_page_falls_back_to_two_pages_when_gap_grows(self) -> None:
         data = json.loads((ROOT / "specs" / "clicker_1x4.json").read_text(encoding="utf-8"))
-        data["base"]["hole_gap_mm"] = 6.0
+        data["base"]["hole_gap_mm"] = 10.0
         with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False, encoding="utf-8") as f:
             json.dump(data, f)
             tmp_path = Path(f.name)
         try:
             wider = load_spec(tmp_path)
             sheets = build_sheets(wider, self.skin)
-            rep = validate_layout(wider, sheets.base_net, sheets.keycaps, sheets.p1_springs, sheets.p2_springs)
+            self.assertEqual(len(sheets.pages_svg), 2)
+            rep = validate_layout(
+                wider,
+                sheets.base_net,
+                sheets.keycaps,
+                sheets.p1_springs,
+                sheets.p2_springs,
+                bleed=sheets.bleed_mm,
+            )
             self.assertTrue(rep.ok, msg="\n".join(rep.errors))
         finally:
             tmp_path.unlink(missing_ok=True)
@@ -446,7 +501,10 @@ class PaperArtTests(unittest.TestCase):
         self.assertEqual(res.stdout.strip(), "", msg=f"Untracked local dir violation: {res.stdout}")
 
     def test_no_duplicate_fold_segments(self) -> None:
-        def norm(seg):
+        from paperart.geometry import Segment
+        from paperart.svg import Point
+
+        def norm(seg: Segment) -> tuple[Point, Point]:
             a, b = seg
             pa = (round(a[0], 3), round(a[1], 3))
             pb = (round(b[0], 3), round(b[1], 3))

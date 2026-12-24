@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 
-from .geometry import BaseNet, KeycapNet, SpringStripNet
+from .geometry import BaseNet, KeycapNet, SpringStripNet, TabPoly
 from .spec import ClickerSpec
 from .svg import Point
 
@@ -86,7 +87,7 @@ def _check_outer_simple(name: str, outer: tuple[Point, ...], errors: list[str]) 
                 errors.append(f"{name}: outer contour self-intersects between edges {i} and {j}")
 
 
-def _check_tabs_disjoint(name: str, tabs, errors: list[str]) -> None:
+def check_tabs_disjoint(name: str, tabs: Sequence[TabPoly], errors: list[str]) -> None:
     for i in range(len(tabs)):
         for j in range(i + 1, len(tabs)):
             pa, pb = tabs[i].points, tabs[j].points
@@ -98,7 +99,9 @@ def _check_tabs_disjoint(name: str, tabs, errors: list[str]) -> None:
                 errors.append(f"{name}: tabs {tabs[i].code} and {tabs[j].code} overlap")
 
 
-def _check_bbox_in_page(name: str, bbox: tuple[float, float, float, float], spec: ClickerSpec, errors: list[str]) -> None:
+def _check_bbox_in_page(
+    name: str, bbox: tuple[float, float, float, float], spec: ClickerSpec, errors: list[str]
+) -> None:
     min_x, min_y, max_x, max_y = bbox
     m = spec.page.safe_margin_mm
     if min_x < m - 1e-6:
@@ -169,9 +172,7 @@ def validate_spec(spec: ClickerSpec) -> ValidationReport:
             f"Spring cells ({sp.cells}) must be an odd integer >= 3 so both end printed faces point outward."
         )
     if sp.width_mm >= k.width_mm - 2.0:
-        errors.append(
-            f"Spring width ({sp.width_mm} mm) is too wide to fit cleanly inside keycap ({k.width_mm} mm)."
-        )
+        errors.append(f"Spring width ({sp.width_mm} mm) is too wide to fit cleanly inside keycap ({k.width_mm} mm).")
     if sp.width_mm < k.width_mm * 0.4:
         warnings.append(
             f"Single spring width ({sp.width_mm} mm) is narrow relative to keycap ({k.width_mm} mm); may tilt."
@@ -209,13 +210,18 @@ def validate_layout(
     keycaps: list[KeycapNet],
     p1_springs: list[SpringStripNet],
     p2_springs: list[SpringStripNet],
+    bleed: float | None = None,
 ) -> ValidationReport:
     report = validate_spec(spec)
     errors = list(report.errors)
     warnings = list(report.warnings)
 
+    eff_bleed = spec.print.bleed_mm if bleed is None else bleed
+    if eff_bleed < 0:
+        errors.append(f"Bleed ({eff_bleed:.2f} mm) must be non-negative.")
+
     _check_outer_simple("base", base_net.outer_contour, errors)
-    _check_tabs_disjoint("base", base_net.tabs, errors)
+    check_tabs_disjoint("base", base_net.tabs, errors)
     _check_bbox_in_page("base", _bbox(base_net.outer_contour), spec, errors)
 
     # Verify all 4 holes stay strictly inside base top rectangle
@@ -236,7 +242,7 @@ def validate_layout(
     # Verify keycaps
     for kc in keycaps:
         _check_outer_simple(f"keycap-{kc.index + 1}", kc.outer_contour, errors)
-        _check_tabs_disjoint(f"keycap-{kc.index + 1}", kc.tabs, errors)
+        check_tabs_disjoint(f"keycap-{kc.index + 1}", kc.tabs, errors)
         _check_bbox_in_page(f"keycap-{kc.index + 1}", _bbox(kc.outer_contour), spec, errors)
 
     # Verify spring strips fit inside page safe margins
@@ -249,20 +255,23 @@ def validate_layout(
         h = sp.width if sp.horizontal else sp.length
         _check_bbox_in_page(sp.name, (sp.x, sp.y, sp.x + w, sp.y + h), spec, errors)
 
-    # Exact strip count: 2 strips per keycap
+    # Exact counts: 1 keycap and 2 spring strips per base hole
+    if len(keycaps) != spec.base.count:
+        errors.append(f"Expected {spec.base.count} keycaps, got {len(keycaps)}.")
     expected = spec.base.count * 2
     actual = len(p1_springs) + len(p2_springs)
     if actual != expected:
         errors.append(f"Expected {expected} spring strips (2 per keycap), got {actual}.")
 
-    # Pairwise non-overlap check for page 2 keycaps vs page 2 springs
+    # Pairwise non-overlap check for keycaps vs page 2 springs
+    kc_page = "page 1" if not p2_springs else "page 2"
     kc_bboxes = [_bbox(kc.outer_contour) for kc in keycaps]
     for i in range(len(kc_bboxes)):
         for j in range(i + 1, len(kc_bboxes)):
             ax0, ay0, ax1, ay1 = kc_bboxes[i]
             bx0, by0, bx1, by1 = kc_bboxes[j]
             if ax0 < bx1 - 1e-6 and bx0 < ax1 - 1e-6 and ay0 < by1 - 1e-6 and by0 < ay1 - 1e-6:
-                errors.append(f"Keycaps #{i + 1} and #{j + 1} bounding boxes overlap on page 2.")
+                errors.append(f"Keycaps #{i + 1} and #{j + 1} bounding boxes overlap on {kc_page}.")
     for sp in p2_springs:
         sw = sp.length if sp.horizontal else sp.width
         sh = sp.width if sp.horizontal else sp.length
@@ -283,9 +292,7 @@ def validate_layout(
             for j in range(i + 1, len(group_sp)):
                 bx0, by0, bx1, by1 = _spring_bbox(group_sp[j])
                 if ax0 < bx1 and bx0 < ax1 and ay0 < by1 and by0 < ay1:
-                    errors.append(
-                        f"Springs {group_sp[i].name} and {group_sp[j].name} overlap on {page_label}."
-                    )
+                    errors.append(f"Springs {group_sp[i].name} and {group_sp[j].name} overlap on {page_label}.")
 
     # Non-overlap check for base vs springs sharing page 1
     bx0, by0, bx1, by1 = _bbox(base_net.outer_contour)
@@ -296,14 +303,14 @@ def validate_layout(
 
     # When 1-page compact mode puts all keycaps on page 1 (p2_springs empty)
     if not p2_springs:
-        bleed = max(0.0, spec.print.bleed_mm)
+        check_bleed = max(0.0, eff_bleed)
         compact_reserved = (
             ("legend", (225.0, 126.0, 275.0, 173.0)),
             ("vertical ruler", (276.0, 124.0, 288.0, 180.0)),
             ("horizontal ruler", (224.0, 180.0, 282.0, 192.0)),
         )
         for i, (kx0, ky0, kx1, ky1) in enumerate(kc_bboxes):
-            ekx0, eky0, ekx1, eky1 = kx0 - bleed, ky0 - bleed, kx1 + bleed, ky1 + bleed
+            ekx0, eky0, ekx1, eky1 = kx0 - check_bleed, ky0 - check_bleed, kx1 + check_bleed, ky1 + check_bleed
             if ekx0 < bx1 and bx0 < ekx1 and eky0 < by1 and by0 < eky1:
                 errors.append(f"Keycap #{i + 1} overlaps base net on page 1.")
             for sp in p1_springs:

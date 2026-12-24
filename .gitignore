@@ -7,14 +7,17 @@ assets/local/
 *.local.json
 *.local.py
 
-# Python cache & packaging
+# Python cache & dev tooling
+/.venv/
 __pycache__/
 *.py[cod]
 *.egg-info/
-.pytest_cache/
+/.pytest_cache/
+/.ruff_cache/
 
 # Temp & local environment
 *.preview.html
 config/*.local.json
+*.stackdump
 .DS_Store
 Thumbs.db

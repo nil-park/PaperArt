@@ -1,10 +1,25 @@
 [project]
-name = "paperart-clicker"
-version = "0.1.0"
-description = "Modular A4 paper keycap clicker net generator with geometric validation and pluggable design skins."
-requires-python = ">=3.11"
-dependencies = []
+name = "paperart"
+version = "0.0.0"
+description = "Modular A4 1:1 paper keycap clicker net generator (stdlib only at runtime)"
+requires-python = ">=3.13,<3.14"
 
-[tool.paperart]
-default-spec = "specs/clicker_1x4.json"
-default-design = "poc_blank"
+# 런타임 코드는 Python 표준 라이브러리만 사용하고, 아래는 개발·검증용 도구다.
+[tool.uv]
+package = false
+
+[dependency-groups]
+dev = ["pyright[nodejs]>=1.1.407", "pytest>=9.0.1", "ruff>=0.14.7"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+norecursedirs = ["dist", "presets/local", "assets/local", ".venv", ".git"]
+
+[tool.ruff]
+line-length = 119
+target-version = "py313"
+extend-exclude = ["dist", "presets/local", "assets/local", "scripts/anti-claudeism"]
+
+[tool.ruff.lint]
+extend-select = ["I", "RUF", "UP"]
+allowed-confusables = ["×"]

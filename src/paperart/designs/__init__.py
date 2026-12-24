@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib.util
 import json
 from pathlib import Path
+from typing import Any, cast
 
 from .base import DesignSkin
 from .poc_blank import PocBlankSkin
@@ -20,9 +21,7 @@ LOCAL_PRESETS_DIR = PRESETS_DIR / "local"
 
 def _discover_entries() -> dict[str, tuple[str, Path, str | None]]:
     """Return mapping: design_id -> (kind, path, variant_name)."""
-    entries: dict[str, tuple[str, Path, str | None]] = {
-        name: ("builtin", Path(), None) for name in _BUILTINS
-    }
+    entries: dict[str, tuple[str, Path, str | None]] = {name: ("builtin", Path(), None) for name in _BUILTINS}
     slugs: dict[str, str] = {name: name for name in _BUILTINS}
 
     def register(key: str, slug: str, item: tuple[str, Path, str | None]) -> None:
@@ -43,9 +42,10 @@ def _discover_entries() -> dict[str, tuple[str, Path, str | None]]:
         for mp in sorted(directory.glob("*/manifest.json")):
             bundle_id = mp.parent.name
             manifest = json.loads(mp.read_text(encoding="utf-8"))
-            variants = manifest.get("variants", {})
-            if isinstance(variants, dict):
-                for vname in sorted(variants.keys()):
+            variants_raw: Any = manifest.get("variants", {})
+            if isinstance(variants_raw, dict):
+                variants = cast(dict[str, Any], variants_raw)
+                for vname in sorted(variants):
                     register(f"{bundle_id}/{vname}", f"{bundle_id}_{vname}", ("bundle", mp, vname))
     return entries
 

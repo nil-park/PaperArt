@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import re
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from .assets import render_fill
 from .base import BaseSkin, BaseTopCtx, PanelCtx, SpringCtx, ThemeStyle
@@ -23,7 +23,7 @@ def _merge_dicts(base: dict[str, Any], override: dict[str, Any]) -> dict[str, An
     out = dict(base)
     for k, v in override.items():
         if isinstance(v, dict) and isinstance(out.get(k), dict):
-            out[k] = _merge_dicts(out[k], v)
+            out[k] = _merge_dicts(out[k], cast(dict[str, Any], v))
         else:
             out[k] = v
     return out
@@ -98,12 +98,13 @@ def load_bundle_variant(manifest_path: str | Path, variant_name: str) -> PresetS
     mp = Path(manifest_path).resolve()
     manifest = json.loads(mp.read_text(encoding="utf-8"))
     bundle_name = validate_safe_name(str(manifest.get("bundle", mp.parent.name)), "bundle name")
-    variants = manifest.get("variants")
-    if not isinstance(variants, dict) or variant_name not in variants:
+    variants_raw: Any = manifest.get("variants")
+    if not isinstance(variants_raw, dict) or variant_name not in variants_raw:
         raise ValueError(f"Variant '{variant_name}' not found in bundle '{bundle_name}'.")
     validate_safe_name(variant_name, "variant name")
+    variants = cast(dict[str, Any], variants_raw)
     defaults = manifest.get("defaults", {})
-    merged = _merge_dicts(defaults, variants[variant_name])
+    merged = _merge_dicts(defaults, cast(dict[str, Any], variants[variant_name]))
     merged.setdefault("name", f"{bundle_name}_{variant_name}")
     merged["name"] = validate_safe_name(str(merged["name"]), "variant preset name")
     return PresetSkin(merged, source_dir=mp.parent, output_slug=f"{bundle_name}_{variant_name}")

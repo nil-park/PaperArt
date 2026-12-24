@@ -22,20 +22,48 @@
   },
   "keycaps": [
     {
-      "top": { "type": "circle_letter", "bg_color": "#d9534f", "letter_color": "#d9534f", "letter": "A" },
+      "top": {
+        "type": "circle_letter",
+        "bg_color": "#d9534f",
+        "letter_color": "#d9534f",
+        "letter": "A"
+      },
       "wall": { "type": "solid", "color": "#d9534f" }
     },
     {
-      "top": { "type": "circle_letter", "bg_color": "#f0ad4e", "letter_color": "#c9851e", "letter": "B" },
-      "wall": { "type": "brick", "base_color": "#e09f3e", "mortar_color": "#fff5dc" }
+      "top": {
+        "type": "circle_letter",
+        "bg_color": "#f0ad4e",
+        "letter_color": "#c9851e",
+        "letter": "B"
+      },
+      "wall": {
+        "type": "brick",
+        "base_color": "#e09f3e",
+        "mortar_color": "#fff5dc"
+      }
     },
     {
-      "top": { "type": "circle_letter", "bg_color": "#5cb85c", "letter_color": "#3c8a3c", "letter": "C" },
+      "top": {
+        "type": "circle_letter",
+        "bg_color": "#5cb85c",
+        "letter_color": "#3c8a3c",
+        "letter": "C"
+      },
       "wall": { "type": "solid", "color": "#5cb85c" }
     },
     {
-      "top": { "type": "circle_letter", "bg_color": "#337ab7", "letter_color": "#337ab7", "letter": "D" },
-      "wall": { "type": "brick", "base_color": "#337ab7", "mortar_color": "#e6f2fb" }
+      "top": {
+        "type": "circle_letter",
+        "bg_color": "#337ab7",
+        "letter_color": "#337ab7",
+        "letter": "D"
+      },
+      "wall": {
+        "type": "brick",
+        "base_color": "#337ab7",
+        "mortar_color": "#e6f2fb"
+      }
     }
   ]
 }
