@@ -1,0 +1,41 @@
+{
+  "name": "example_classic",
+  "title": "4-Key Classic Preset (ABCD)",
+  "style": {
+    "cut_color": "#222222",
+    "fold_color": "#5a5a5a",
+    "guide_color": "#9a9a9a",
+    "hatch_color": "#c0c0c0",
+    "text_color": "#222222",
+    "muted_text_color": "#555555",
+    "show_guides_on_art": false,
+    "bleed_mm": 1.0
+  },
+  "base": {
+    "top": { "type": "solid", "color": "#4f6d7a" },
+    "wall": { "type": "solid", "color": "#4f6d7a" },
+    "bottom": { "type": "solid", "color": "#4f6d7a" }
+  },
+  "spring": {
+    "A": { "type": "solid", "color": "#7b68a6" },
+    "B": { "type": "solid", "color": "#8f7cb8" }
+  },
+  "keycaps": [
+    {
+      "top": { "type": "circle_letter", "bg_color": "#d9534f", "letter_color": "#d9534f", "letter": "A" },
+      "wall": { "type": "solid", "color": "#d9534f" }
+    },
+    {
+      "top": { "type": "circle_letter", "bg_color": "#f0ad4e", "letter_color": "#c9851e", "letter": "B" },
+      "wall": { "type": "brick", "base_color": "#e09f3e", "mortar_color": "#fff5dc" }
+    },
+    {
+      "top": { "type": "circle_letter", "bg_color": "#5cb85c", "letter_color": "#3c8a3c", "letter": "C" },
+      "wall": { "type": "solid", "color": "#5cb85c" }
+    },
+    {
+      "top": { "type": "circle_letter", "bg_color": "#337ab7", "letter_color": "#337ab7", "letter": "D" },
+      "wall": { "type": "brick", "base_color": "#337ab7", "mortar_color": "#e6f2fb" }
+    }
+  ]
+}

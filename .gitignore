@@ -1,6 +1,12 @@
 # Generated outputs
 dist/
 
+# Local-only presets and third-party/IP-sensitive assets (never committed to public repo)
+presets/local/
+assets/local/
+*.local.json
+*.local.py
+
 # Python cache & packaging
 __pycache__/
 *.py[cod]

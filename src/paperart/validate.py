@@ -261,7 +261,7 @@ def validate_layout(
         for j in range(i + 1, len(kc_bboxes)):
             ax0, ay0, ax1, ay1 = kc_bboxes[i]
             bx0, by0, bx1, by1 = kc_bboxes[j]
-            if ax0 < bx1 and bx0 < ax1 and ay0 < by1 and by0 < ay1:
+            if ax0 < bx1 - 1e-6 and bx0 < ax1 - 1e-6 and ay0 < by1 - 1e-6 and by0 < ay1 - 1e-6:
                 errors.append(f"Keycaps #{i + 1} and #{j + 1} bounding boxes overlap on page 2.")
     for sp in p2_springs:
         sw = sp.length if sp.horizontal else sp.width
@@ -294,14 +294,29 @@ def validate_layout(
         if sx0 < bx1 and bx0 < sx1 and sy0 < by1 and by0 < sy1:
             errors.append(f"Spring {sp.name} overlaps base net on page 1.")
 
-    # When 1-page compact mode puts all keycaps on page 1 (p2_springs empty and keycaps inside p1 region)
+    # When 1-page compact mode puts all keycaps on page 1 (p2_springs empty)
     if not p2_springs:
+        bleed = max(0.0, spec.print.bleed_mm)
+        compact_reserved = (
+            ("legend", (225.0, 126.0, 275.0, 173.0)),
+            ("vertical ruler", (276.0, 124.0, 288.0, 180.0)),
+            ("horizontal ruler", (224.0, 180.0, 282.0, 192.0)),
+        )
         for i, (kx0, ky0, kx1, ky1) in enumerate(kc_bboxes):
-            if kx0 < bx1 and bx0 < kx1 and ky0 < by1 and by0 < ky1:
+            ekx0, eky0, ekx1, eky1 = kx0 - bleed, ky0 - bleed, kx1 + bleed, ky1 + bleed
+            if ekx0 < bx1 and bx0 < ekx1 and eky0 < by1 and by0 < eky1:
                 errors.append(f"Keycap #{i + 1} overlaps base net on page 1.")
             for sp in p1_springs:
                 sx0, sy0, sx1, sy1 = _spring_bbox(sp)
-                if sx0 < kx1 and kx0 < sx1 and sy0 < ky1 and ky0 < sy1:
+                if sx0 < ekx1 and ekx0 < sx1 and sy0 < eky1 and eky0 < sy1:
                     errors.append(f"Spring {sp.name} overlaps keycap #{i + 1} on page 1.")
+            for rname, (rx0, ry0, rx1, ry1) in compact_reserved:
+                if ekx0 < rx1 and rx0 < ekx1 and eky0 < ry1 and ry0 < eky1:
+                    errors.append(f"Keycap #{i + 1} overlaps {rname} on page 1.")
+        for sp in p1_springs:
+            sx0, sy0, sx1, sy1 = _spring_bbox(sp)
+            for rname, (rx0, ry0, rx1, ry1) in compact_reserved:
+                if sx0 < rx1 and rx0 < sx1 and sy0 < ry1 and ry0 < sy1:
+                    errors.append(f"Spring {sp.name} overlaps {rname} on page 1.")
 
     return ValidationReport(errors=errors, warnings=warnings)

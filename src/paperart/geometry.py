@@ -323,7 +323,14 @@ def build_base_net(spec: ClickerSpec, x0: float, y0: float, bleed: float = 0.0) 
     )
 
 
-def build_keycap_net(spec: ClickerSpec, index: int, x0: float, y0: float, bleed: float = 0.0) -> KeycapNet:
+def build_keycap_net(
+    spec: ClickerSpec,
+    index: int,
+    x0: float,
+    y0: float,
+    bleed: float = 0.0,
+    shared_sides: tuple[Side, ...] = (),
+) -> KeycapNet:
     k = spec.keycap
     w = k.width_mm
     h = k.height_mm
@@ -421,11 +428,8 @@ def build_keycap_net(spec: ClickerSpec, index: int, x0: float, y0: float, bleed:
     ]
     for side in ("N", "E", "S", "W"):
         tf, uw = wall_transform(cx, cy, w, w, side)
-        # Allow bleed only on the bottom cut edge (local y = h) and the free side (local x = w)
-        # In the pinwheel layout, local x=0 always touches the glue tab hinge for all 4 walls!
-        # Verify: N hinge is west (x=cx -> local x=w); E hinge is north (y=cy -> local x=w);
-        #         S hinge is east (x=cx+w -> local x=w); W hinge is south (y=cy+w -> local x=w).
-        # So local x=w is the tab hinge, and local x=0 is the outer cut edge!
+        # Allow bleed on bottom cut edge (local y=h), free side (local x=0), and tuck slightly under
+        # the glue tab (local x=w) so dark keycaps never expose a white corner sliver.
         panels.append(
             PanelPlacement(
                 part="keycap_wall",
@@ -436,8 +440,8 @@ def build_keycap_net(spec: ClickerSpec, index: int, x0: float, y0: float, bleed:
                 transform=tf,
                 clip_x=-bleed,
                 clip_y=0.0,
-                clip_w=uw + bleed,
-                clip_h=h + bleed,
+                clip_w=uw + 2.0 * bleed,
+                clip_h=h if side in shared_sides else h + bleed,
             )
         )
 

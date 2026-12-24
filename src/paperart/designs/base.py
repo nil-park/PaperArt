@@ -51,6 +51,31 @@ def embed_image_rect(
     )
 
 
+def pixel_grid(
+    rows: list[str],
+    palette: dict[str, str],
+    x: float,
+    y: float,
+    cell_w: float,
+    cell_h: float | None = None,
+    bleed_overlap: float = 0.02,
+) -> str:
+    """Render an ASCII bitmap as crisp vector rectangles with tiny overlap to avoid seams."""
+    ch = cell_w if cell_h is None else cell_h
+    parts: list[str] = []
+    for r, row in enumerate(rows):
+        for c, key in enumerate(row):
+            color = palette.get(key)
+            if not color:
+                continue
+            parts.append(
+                f'<rect x="{fmt(x + c * cell_w)}" y="{fmt(y + r * ch)}" '
+                f'width="{fmt(cell_w + bleed_overlap)}" height="{fmt(ch + bleed_overlap)}" '
+                f'fill="{color}" stroke="none" shape-rendering="crispEdges"/>'
+            )
+    return "\n".join(parts)
+
+
 @dataclass(frozen=True)
 class ThemeStyle:
     cut_color: str = "#111111"

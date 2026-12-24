@@ -1,28 +1,75 @@
-"""Registry for built-in and custom design skins."""
+"""Registry for built-in skins, standalone JSON presets, and manifest+icon bundles."""
 
 from __future__ import annotations
 
 import importlib.util
+import json
 from pathlib import Path
 
 from .base import DesignSkin
 from .poc_blank import PocBlankSkin
+from .preset import load_bundle_variant, load_preset_json
 
 _BUILTINS: dict[str, type[DesignSkin]] = {
     PocBlankSkin.name: PocBlankSkin,
 }
 
+PRESETS_DIR = Path(__file__).resolve().parents[3] / "presets"
+LOCAL_PRESETS_DIR = PRESETS_DIR / "local"
+
+
+def _discover_entries() -> dict[str, tuple[str, Path, str | None]]:
+    """Return mapping: design_id -> (kind, path, variant_name)."""
+    entries: dict[str, tuple[str, Path, str | None]] = {
+        name: ("builtin", Path(), None) for name in _BUILTINS
+    }
+    slugs: dict[str, str] = {name: name for name in _BUILTINS}
+
+    def register(key: str, slug: str, item: tuple[str, Path, str | None]) -> None:
+        if key in entries:
+            raise ValueError(f"Duplicate design name '{key}' (conflict between {entries[key][1]} and {item[1]}).")
+        if slug in slugs:
+            raise ValueError(f"Output directory slug collision '{slug}' between '{slugs[slug]}' and '{key}'.")
+        entries[key] = item
+        slugs[slug] = key
+
+    for directory in (PRESETS_DIR, LOCAL_PRESETS_DIR):
+        if not directory.is_dir():
+            continue
+        # Standalone presets: <dir>/<name>.json
+        for p in sorted(directory.glob("*.json")):
+            register(p.stem, p.stem, ("preset", p, None))
+        # Icon bundles: <dir>/<bundle>/manifest.json -> exposed as "<bundle>/<variant>"
+        for mp in sorted(directory.glob("*/manifest.json")):
+            bundle_id = mp.parent.name
+            manifest = json.loads(mp.read_text(encoding="utf-8"))
+            variants = manifest.get("variants", {})
+            if isinstance(variants, dict):
+                for vname in sorted(variants.keys()):
+                    register(f"{bundle_id}/{vname}", f"{bundle_id}_{vname}", ("bundle", mp, vname))
+    return entries
+
 
 def list_designs() -> list[str]:
-    return sorted(_BUILTINS.keys())
+    return sorted(_discover_entries().keys())
 
 
 def load_design(name_or_path: str) -> DesignSkin:
-    """Load a built-in skin by name, or an external skin .py file defining `create_skin()` or `SKIN`."""
-    if name_or_path in _BUILTINS:
-        return _BUILTINS[name_or_path]()
+    """Load a built-in skin, a preset JSON, a bundle variant '<bundle>/<variant>', or an explicit file path."""
+    entries = _discover_entries()
+    if name_or_path in entries:
+        kind, path, variant = entries[name_or_path]
+        if kind == "builtin":
+            return _BUILTINS[name_or_path]()
+        if kind == "preset":
+            return load_preset_json(path)
+        if kind == "bundle" and variant is not None:
+            return load_bundle_variant(path, variant)
 
     candidate = Path(name_or_path)
+    if candidate.suffix == ".json" and candidate.exists():
+        return load_preset_json(candidate)
+
     if candidate.suffix == ".py" and candidate.exists():
         spec = importlib.util.spec_from_file_location(f"paperart_custom_{candidate.stem}", candidate)
         if spec is None or spec.loader is None:
@@ -36,6 +83,6 @@ def load_design(name_or_path: str) -> DesignSkin:
         raise ValueError(f"Custom design {candidate} must define create_skin() or SKIN")
 
     raise ValueError(
-        f"Unknown design '{name_or_path}'. Built-ins: {', '.join(list_designs())}. "
-        "Or pass a path to a .py skin file."
+        f"Unknown design '{name_or_path}'. Available: {', '.join(sorted(entries.keys()))}. "
+        "Or pass a path to a .json preset or .py skin file."
     )

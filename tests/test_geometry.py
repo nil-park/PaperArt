@@ -223,9 +223,10 @@ class PaperArtTests(unittest.TestCase):
         custom = build_sheets(self.spec, DummyColorSkin())
         for svg_text in custom.pages_svg:
             ET.fromstring(svg_text)
-        # No guide overlay text inside art nets when show_guides_on_art=False
+        # Hidden assembly labels (base tabs A/B and spring ends) stay even with show_guides_on_art=False,
+        # while visible guide labels ("구멍 ", "스프링 ", "키캡 ") are suppressed.
         ns_svg = {"svg": "http://www.w3.org/2000/svg"}
-        art_texts: list[str] = []
+        all_art_texts: list[str] = []
         for svg_text in custom.pages_svg:
             root = ET.fromstring(svg_text)
             for g in root.findall(".//svg:g", ns_svg):
@@ -233,8 +234,11 @@ class PaperArtTests(unittest.TestCase):
                 if gid == "base-net" or gid.startswith("keycap-") or gid.startswith("spring-"):
                     for el in g.findall(".//svg:text", ns_svg):
                         if el.text:
-                            art_texts.append(el.text)
-        self.assertEqual(art_texts, [], msg=f"Unexpected overlay text: {art_texts}")
+                            all_art_texts.append(el.text)
+        for forbidden in ("구멍 ", "스프링 ", "키캡 ", "뒷면 스프링", "베이스:"):
+            self.assertFalse(any(forbidden in t for t in all_art_texts), msg=f"Leaked {forbidden}: {all_art_texts}")
+        self.assertTrue(any("A1" == t for t in all_art_texts))
+        self.assertTrue(any("풀칠금지" == t for t in all_art_texts))
         # Bleed expands E/W base wall clipX to -1.0, while N/S stay at 0.0
         ew = [p for p in custom.base_net.panels if p.part == "base_wall" and p.side in ("E", "W")]
         ns = [p for p in custom.base_net.panels if p.part == "base_wall" and p.side in ("N", "S")]
@@ -248,10 +252,19 @@ class PaperArtTests(unittest.TestCase):
     def test_spring_grain_unified_and_even_cells_rejected(self) -> None:
         all_sp = self.sheets.p1_springs + self.sheets.p2_springs
         self.assertEqual(len(all_sp), 8)
-        # All 8 strips share the same orientation (vertical) so paper grain matches across all 4 keys
+        # All 8 strips share vertical grain and abut with zero gap (single shared cut lines)
         self.assertTrue(all(not sp.horizontal for sp in all_sp))
-        # B strip first cell must NOT have a glue hatch (only A strip gets 2 glue rects)
+        for i in range(len(all_sp) - 1):
+            self.assertAlmostEqual(all_sp[i].x + all_sp[i].width, all_sp[i + 1].x, places=4)
         ns_svg = {"svg": "http://www.w3.org/2000/svg"}
+        p1_root = ET.fromstring(self.sheets.pages_svg[0])
+        cuts_group = p1_root.find(".//svg:g[@id='springs-p1-cuts']", ns_svg)
+        self.assertIsNotNone(cuts_group)
+        cut_rects = [r for r in cuts_group.findall("./svg:rect", ns_svg) if r.attrib.get("class") == "cut"]
+        cut_lines = [l for l in cuts_group.findall("./svg:line", ns_svg) if l.attrib.get("class") == "cut"]
+        self.assertEqual(len(cut_rects), 1)
+        self.assertEqual(len(cut_lines), len(all_sp) - 1)
+        # B strip first cell must NOT have a glue hatch (only A strip gets 2 glue rects)
         for svg_text in self.sheets.pages_svg:
             root = ET.fromstring(svg_text)
             for g in root.findall(".//svg:g", ns_svg):
@@ -275,6 +288,48 @@ class PaperArtTests(unittest.TestCase):
         finally:
             tmp_path.unlink(missing_ok=True)
 
+    def test_keycaps_zero_gap_shared_cuts_and_bleed(self) -> None:
+        from paperart.validate import _check_tabs_disjoint
+
+        keycaps = self.sheets.keycaps
+        span = self.spec.keycap.net_span_mm
+        self.assertEqual(len(keycaps), 4)
+        for i in range(len(keycaps) - 1):
+            self.assertAlmostEqual(keycaps[i].x0 + span, keycaps[i + 1].x0, places=4)
+        # All tabs across all keycaps in the zero-gap row must stay strictly disjoint
+        all_tabs = [t for kc in keycaps for t in kc.tabs]
+        tab_errors: list[str] = []
+        _check_tabs_disjoint("keycap-row", all_tabs, tab_errors)
+        self.assertEqual(tab_errors, [])
+        # Single outer closed cut path + exactly N-1 interior shared vertical cut lines
+        ns_svg = {"svg": "http://www.w3.org/2000/svg"}
+        p1_root = ET.fromstring(self.sheets.pages_svg[0])
+        cuts_group = p1_root.find(".//svg:g[@id='keycaps-cuts']", ns_svg)
+        self.assertIsNotNone(cuts_group)
+        cut_paths = [p for p in cuts_group.findall("./svg:path", ns_svg) if p.attrib.get("class") == "cut"]
+        cut_lines = [l for l in cuts_group.findall("./svg:line", ns_svg) if l.attrib.get("class") == "cut"]
+        self.assertEqual(len(cut_paths), 1)
+        self.assertEqual(len(cut_lines), len(keycaps) - 1)
+        for kc in keycaps:
+            kc_group = p1_root.find(f".//svg:g[@id='keycap-{kc.index + 1}']", ns_svg)
+            self.assertIsNotNone(kc_group)
+            self.assertEqual([e for e in kc_group.iter() if e.attrib.get("class") == "cut"], [])
+        # Shared E/W edges carry bleed=0 while unshared outer edges retain bleed=1.0
+        custom = build_sheets(self.spec, DummyColorSkin())
+        h = self.spec.keycap.height_mm
+        for kc in custom.keycaps:
+            for p in kc.panels:
+                if p.part != "keycap_wall":
+                    continue
+                is_shared = (p.side == "W" and kc.index > 0) or (p.side == "E" and kc.index < len(custom.keycaps) - 1)
+                expected_h = h if is_shared else h + 1.0
+                self.assertAlmostEqual(
+                    p.clip_h,
+                    expected_h,
+                    places=4,
+                    msg=f"keycap-{kc.index + 1} side={p.side}",
+                )
+
     def test_default_1u_single_page_and_large_two_pages(self) -> None:
         self.assertEqual(len(self.sheets.pages_svg), 1)
         large = load_spec(ROOT / "specs" / "clicker_1x4_large.json")
@@ -288,6 +343,107 @@ class PaperArtTests(unittest.TestCase):
             large_sheets.p2_springs,
         )
         self.assertTrue(rep.ok, msg="\n".join(rep.errors))
+
+    def test_json_preset_builds_clean_svgs(self) -> None:
+        ns_svg = {"svg": "http://www.w3.org/2000/svg"}
+        large = load_spec(ROOT / "specs" / "clicker_1x4_large.json")
+        skin = load_design("example_classic")
+        for spec in (self.spec, large):
+            sheets = build_sheets(spec, skin)
+            rep = validate_layout(
+                spec, sheets.base_net, sheets.keycaps, sheets.p1_springs, sheets.p2_springs
+            )
+            self.assertTrue(rep.ok, msg=f"example_classic/{spec.name}: {rep.errors}")
+            for svg_text in sheets.pages_svg:
+                root = ET.fromstring(svg_text)
+                for g in root.findall(".//svg:g", ns_svg):
+                    gid = g.attrib.get("id", "")
+                    if gid == "base-net" or gid.startswith("keycap-"):
+                        texts = [el.text for el in g.findall(".//svg:text", ns_svg) if el.text]
+                        for forbidden in ("구멍 ", "스프링 ", "뒷벽", "앞벽", "좌벽", "우벽", "풀칠"):
+                            self.assertFalse(
+                                any(forbidden in t for t in texts),
+                                msg=f"Leaked guide text in {gid}: {texts}",
+                            )
+                    elif gid.startswith("spring-"):
+                        texts = [el.text for el in g.findall(".//svg:text", ns_svg) if el.text]
+                        self.assertTrue(any("풀칠" in t for t in texts), msg=f"Missing spring glue label in {gid}")
+
+    def test_unknown_preset_fill_raises(self) -> None:
+        from paperart.designs.preset import PresetSkin
+
+        bad_skin = PresetSkin({"name": "bad", "keycaps": [{"top": {"type": "nonexistent"}}]})
+        with self.assertRaises(ValueError):
+            build_sheets(self.spec, bad_skin)
+
+    def test_preset_validation_escaping_and_bundle_tokens(self) -> None:
+        from paperart.designs.assets import circle_letter_top, validate_hex_color
+        from paperart.designs.preset import PresetSkin, load_bundle_variant
+
+        # Unsafe name rejected
+        with self.assertRaises(ValueError):
+            PresetSkin({"name": "../evil", "keycaps": []})
+        # Bad hex colors rejected
+        for bad in ("#fff", "red", "123456"):
+            with self.assertRaises(ValueError):
+                validate_hex_color(bad)
+        # Special char '&' escaped into valid SVG
+        frag = circle_letter_top(18.0, 18.0, "#112233", "#445566", letter="&")
+        ET.fromstring(f'<svg xmlns="http://www.w3.org/2000/svg">{frag}</svg>')
+
+        # Bundle manifest + templated transparent SVG icon
+        with tempfile.TemporaryDirectory() as td:
+            bdir = Path(td) / "demo"
+            (bdir / "icons").mkdir(parents=True)
+            (bdir / "icons" / "dot.svg").write_text(
+                '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><circle cx="5" cy="5" r="4" fill="{{dot_color}}"/></svg>',
+                encoding="utf-8",
+            )
+            manifest = {
+                "bundle": "demo",
+                "defaults": {"style": {"show_guides_on_art": False, "bleed_mm": 1.0}},
+                "variants": {
+                    "red": {
+                        "title": "Demo Red",
+                        "keycaps": [
+                            {"top": {"type": "icon", "bg_color": "#ffffff", "path": "icons/dot.svg", "tokens": {"dot_color": "#cc0000"}}}
+                        ],
+                    }
+                },
+            }
+            mp = bdir / "manifest.json"
+            mp.write_text(json.dumps(manifest), encoding="utf-8")
+            skin = load_bundle_variant(mp, "red")
+            self.assertEqual(skin.output_slug, "demo_red")
+            sheets = build_sheets(self.spec, skin)
+            self.assertIn("data:image/svg+xml;base64,", sheets.pages_svg[0])
+            ET.fromstring(sheets.pages_svg[0])
+
+    def test_single_page_falls_back_to_two_pages_when_gap_grows(self) -> None:
+        data = json.loads((ROOT / "specs" / "clicker_1x4.json").read_text(encoding="utf-8"))
+        data["base"]["hole_gap_mm"] = 6.0
+        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False, encoding="utf-8") as f:
+            json.dump(data, f)
+            tmp_path = Path(f.name)
+        try:
+            wider = load_spec(tmp_path)
+            sheets = build_sheets(wider, self.skin)
+            rep = validate_layout(wider, sheets.base_net, sheets.keycaps, sheets.p1_springs, sheets.p2_springs)
+            self.assertTrue(rep.ok, msg="\n".join(rep.errors))
+        finally:
+            tmp_path.unlink(missing_ok=True)
+
+    def test_local_dirs_never_tracked_in_git(self) -> None:
+        import subprocess
+
+        res = subprocess.run(
+            ["git", "ls-files", "presets/local", "assets/local"],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        self.assertEqual(res.stdout.strip(), "", msg=f"Untracked local dir violation: {res.stdout}")
 
     def test_no_duplicate_fold_segments(self) -> None:
         def norm(seg):

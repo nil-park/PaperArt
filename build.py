@@ -1,8 +1,9 @@
-"""CLI entrypoint to build, validate, and export A4 clicker sheets."""
+"""CLI entrypoint to list, build, validate, export, and print A4 clicker sheets."""
 
 from __future__ import annotations
 
 import argparse
+import re
 import sys
 from pathlib import Path
 
@@ -10,23 +11,28 @@ ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT / "src"))
 
 from paperart.designs import list_designs, load_design  # noqa: E402
+from paperart.designs.preset import validate_safe_name  # noqa: E402
 from paperart.layout import build_sheets  # noqa: E402
 from paperart.printer import default_printer_name, print_pages  # noqa: E402
 from paperart.render import build_print_html, render_pdf, render_png  # noqa: E402
 from paperart.spec import load_spec  # noqa: E402
 from paperart.validate import validate_layout  # noqa: E402
 
+_GENERATED_PAGE_RE = re.compile(r"^page\d+(_\d+dpi)?\.(svg|png)$")
+
 
 def parse_args() -> argparse.Namespace:
     ap = argparse.ArgumentParser(description="Build A4 paper keycap clicker templates.")
-    ap.add_argument("--spec", default="specs/clicker_1x4.json", help="Path to JSON dimension spec.")
     ap.add_argument(
-        "--design",
-        default="poc_blank",
-        help=f"Built-in design ({', '.join(list_designs())}) or path to custom .py skin.",
+        "targets",
+        nargs="*",
+        help="Design ID(s) or file paths (e.g. poc_blank, example_classic, my_bundle/variant_a).",
     )
-    ap.add_argument("--out", default=None, help="Output directory (defaults to dist/<design_name>).")
-    ap.add_argument("--pdf", action="store_true", help="Export 2-page A4 landscape PDF via Edge.")
+    ap.add_argument("--list", action="store_true", help="List all available skins, presets, and local bundle variants.")
+    ap.add_argument("--spec", default="specs/clicker_1x4.json", help="Path to JSON dimension spec.")
+    ap.add_argument("--design", default=None, help="Design ID or path (alias for positional target).")
+    ap.add_argument("--out", default=None, help="Output directory (single target only; defaults to dist/<slug>).")
+    ap.add_argument("--pdf", action="store_true", help="Export A4 landscape PDF via Edge.")
     ap.add_argument("--png", action="store_true", help="Export PNG previews via Edge.")
     ap.add_argument("--dpi", type=int, default=150, help="PNG preview DPI (default: 150).")
     ap.add_argument("--print", dest="do_print", action="store_true", help="Send 1:1 300 DPI sheets to printer.")
@@ -36,50 +42,48 @@ def parse_args() -> argparse.Namespace:
     return ap.parse_args()
 
 
-def main() -> int:
-    args = parse_args()
-    spec = load_spec(args.spec)
-    skin = load_design(args.design)
-    sheets = build_sheets(spec, skin)
+def _clean_previous_outputs(out_dir: Path, slug: str) -> None:
+    """Remove only previously generated artifacts matching exact patterns."""
+    if not out_dir.exists():
+        return
+    for item in out_dir.iterdir():
+        if not item.is_file():
+            continue
+        if _GENERATED_PAGE_RE.match(item.name) or item.name in (f"{slug}_a4.pdf", f"{slug}_a4.html"):
+            item.unlink()
 
-    report = validate_layout(spec, sheets.base_net, sheets.keycaps, sheets.p1_springs, sheets.p2_springs)
-    for w in report.warnings:
-        print(f"[WARN] {w}")
-    if not report.ok:
-        for e in report.errors:
-            print(f"[ERROR] {e}", file=sys.stderr)
-        return 1
 
-    out_dir = Path(args.out) if args.out else ROOT / "dist" / skin.name
+def _write_and_export(spec, skin, target: str, slug: str, sheets, args: argparse.Namespace) -> None:
+    dist_root = (ROOT / "dist").resolve()
+    if args.out:
+        out_dir = Path(args.out).resolve()
+    else:
+        out_dir = (dist_root / slug).resolve()
+        if dist_root not in out_dir.parents:
+            raise ValueError(f"Output directory escapes dist/: {out_dir}")
     out_dir.mkdir(parents=True, exist_ok=True)
+    _clean_previous_outputs(out_dir, slug)
 
-    # Remove stale page*.svg / page*.png from previous runs with a different page count
-    for stale in out_dir.glob("page*.svg"):
-        stale.unlink()
-    for stale in out_dir.glob("page*.png"):
-        stale.unlink()
-
-    svg_paths: list[Path] = []
     for idx, svg_text in enumerate(sheets.pages_svg, start=1):
-        p = out_dir / f"page{idx}.svg"
-        p.write_text(svg_text, encoding="utf-8")
-        svg_paths.append(p)
+        (out_dir / f"page{idx}.svg").write_text(svg_text, encoding="utf-8")
 
-    html_path = out_dir / f"{skin.name}_a4.html"
+    html_path = out_dir / f"{slug}_a4.html"
     html_path.write_text(
         build_print_html(spec, f"{skin.title} (A4 1:1)", sheets.pages_svg),
         encoding="utf-8",
     )
 
-    print(f"OK: {skin.name} ({spec.name}, {len(sheets.pages_svg)} page(s))")
+    print(f"OK: {target} -> {slug} ({spec.name}, {len(sheets.pages_svg)} page(s))")
     print(f"  Base net : {spec.base.net_width_mm:g} x {spec.base.net_height_mm:g} mm")
-    print(f"  Keycap   : {spec.keycap.width_mm:g} x {spec.keycap.width_mm:g} x {spec.keycap.height_mm:g} mm "
-          f"(hole {spec.base.hole_mm:g} mm, clearance {spec.clearance_per_side_mm:g} mm/side)")
+    print(
+        f"  Keycap   : {spec.keycap.width_mm:g} x {spec.keycap.width_mm:g} x {spec.keycap.height_mm:g} mm "
+        f"(hole {spec.base.hole_mm:g} mm, clearance {spec.clearance_per_side_mm:g} mm/side)"
+    )
     print(f"  Spring   : {spec.spring.width_mm:g} x {spec.spring.length_mm:g} mm ({spec.spring.cells} cells x 8 strips)")
     print(f"  SVG/HTML : {out_dir}")
 
     if args.pdf:
-        pdf_path = out_dir / f"{skin.name}_a4.pdf"
+        pdf_path = out_dir / f"{slug}_a4.pdf"
         render_pdf(html_path, pdf_path)
         print(f"  PDF      : {pdf_path}")
 
@@ -102,10 +106,50 @@ def main() -> int:
             print_paths,
             printer_name=args.printer,
             dry_run=args.print_dry_run and not args.do_print,
-            job_name=f"PaperArt {skin.name} ({spec.name})",
+            job_name=f"PaperArt {slug} ({spec.name})",
         )
         print(f"  PRINT    : {out}")
 
+
+def main() -> int:
+    args = parse_args()
+    if args.list:
+        for name in list_designs():
+            print(name)
+        return 0
+
+    targets = list(args.targets)
+    if args.design:
+        targets.append(args.design)
+    if not targets:
+        targets = ["poc_blank"]
+    if args.out and len(targets) > 1:
+        print("[ERROR] --out cannot be combined with multiple targets.", file=sys.stderr)
+        return 1
+
+    # Preflight every target before writing files or sending any print job.
+    prepared = []
+    seen_slugs: dict[str, str] = {}
+    spec = load_spec(args.spec)
+    for target in targets:
+        skin = load_design(target)
+        slug = validate_safe_name(getattr(skin, "output_slug", skin.name), "output directory name")
+        if slug in seen_slugs:
+            print(f"[ERROR] Output slug collision '{slug}' between '{seen_slugs[slug]}' and '{target}'.", file=sys.stderr)
+            return 1
+        seen_slugs[slug] = target
+        sheets = build_sheets(spec, skin)
+        report = validate_layout(spec, sheets.base_net, sheets.keycaps, sheets.p1_springs, sheets.p2_springs)
+        for w in report.warnings:
+            print(f"[WARN] ({target}) {w}")
+        if not report.ok:
+            for e in report.errors:
+                print(f"[ERROR] ({target}) {e}", file=sys.stderr)
+            return 1
+        prepared.append((spec, skin, target, slug, sheets))
+
+    for spec, skin, target, slug, sheets in prepared:
+        _write_and_export(spec, skin, target, slug, sheets, args)
     return 0
 
 

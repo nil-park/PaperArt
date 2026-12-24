@@ -1,4 +1,4 @@
-"""A4 landscape 2-page layout engine separating geometry from pluggable skins."""
+"""A4 landscape 1-page/2-page layout engine separating geometry from pluggable skins."""
 
 from __future__ import annotations
 
@@ -16,6 +16,7 @@ from .geometry import (
 )
 from .spec import ClickerSpec
 from .svg import fmt, group, line, path_d, poly, rect, text, wrap_svg
+from .validate import validate_layout
 
 
 @dataclass(frozen=True)
@@ -53,17 +54,40 @@ def _make_css(style: ThemeStyle, spec: ClickerSpec) -> str:
     p = spec.print
     font = '"Malgun Gothic", "Apple SD Gothic Neo", "Noto Sans KR", sans-serif'
     return (
-        f"      .cut   {{ fill: none; stroke: {style.cut_color}; stroke-width: {fmt(p.cut_stroke_mm)}; stroke-linejoin: round; stroke-linecap: round; }}\n"
-        f"      .fold  {{ fill: none; stroke: {style.fold_color}; stroke-width: {fmt(p.fold_stroke_mm)}; stroke-dasharray: 2.0 1.4; stroke-linecap: butt; }}\n"
-        f"      .guide {{ fill: none; stroke: {style.guide_color}; stroke-width: {fmt(p.guide_stroke_mm)}; stroke-dasharray: 1.0 1.0; }}\n"
-        f"      .glue  {{ fill: url(#glueHatch); stroke: none; }}\n"
+        f"      .cut-halo  {{ fill: none; stroke: #ffffff; stroke-width: {fmt(max(p.cut_stroke_mm * 2.05, 0.72))}; stroke-linejoin: round; stroke-linecap: round; opacity: 0.85; }}\n"
+        f"      .cut       {{ fill: none; stroke: {style.cut_color}; stroke-width: {fmt(p.cut_stroke_mm)}; stroke-linejoin: round; stroke-linecap: round; }}\n"
+        f"      .fold-halo {{ fill: none; stroke: #ffffff; stroke-width: {fmt(max(p.fold_stroke_mm * 2.0, 0.50))}; stroke-dasharray: 2.0 1.4; stroke-linecap: butt; opacity: 0.70; }}\n"
+        f"      .fold      {{ fill: none; stroke: {style.fold_color}; stroke-width: {fmt(p.fold_stroke_mm)}; stroke-dasharray: 2.0 1.4; stroke-linecap: butt; }}\n"
+        f"      .guide     {{ fill: none; stroke: {style.guide_color}; stroke-width: {fmt(p.guide_stroke_mm)}; stroke-dasharray: 1.0 1.0; }}\n"
+        f"      .glue      {{ fill: url(#glueHatch); stroke: none; }}\n"
+        f"      .end-white {{ fill: #ffffff; stroke: none; }}\n"
         f"      .hole-clear {{ fill: #ffffff; stroke: none; }}\n"
         f"      .title {{ font-family: {font}; font-size: 3.3px; font-weight: 700; fill: {style.text_color}; }}\n"
-        f"      .label {{ font-family: {font}; font-size: 2.45px; font-weight: 600; fill: {style.muted_text_color}; text-anchor: middle; dominant-baseline: central; }}\n"
+        f"      .label {{ font-family: {font}; font-size: 2.35px; font-weight: 700; fill: #222222; text-anchor: middle; dominant-baseline: central; }}\n"
         f"      .small {{ font-family: {font}; font-size: 2.1px; fill: {style.muted_text_color}; }}\n"
-        f"      .tiny  {{ font-family: {font}; font-size: 1.85px; fill: {style.muted_text_color}; text-anchor: middle; dominant-baseline: central; }}\n"
+        f"      .tiny  {{ font-family: {font}; font-size: 1.85px; fill: #444444; text-anchor: middle; dominant-baseline: central; }}\n"
         f"      .dim   {{ font-family: {font}; font-size: 1.95px; fill: {style.muted_text_color}; text-anchor: middle; }}"
     )
+
+
+def _stroke_path(d: str, cls: str) -> list[str]:
+    if cls == "cut":
+        return [f'<path d="{d}" class="cut-halo"/>', f'<path d="{d}" class="cut"/>']
+    return [f'<path d="{d}" class="{cls}"/>']
+
+
+def _stroke_rect(x: float, y: float, w: float, h: float, cls: str) -> list[str]:
+    if cls == "cut":
+        return [rect(x, y, w, h, "cut-halo"), rect(x, y, w, h, "cut")]
+    return [rect(x, y, w, h, cls)]
+
+
+def _stroke_line(x1: float, y1: float, x2: float, y2: float, cls: str) -> list[str]:
+    if cls == "cut":
+        return [line(x1, y1, x2, y2, "cut-halo"), line(x1, y1, x2, y2, "cut")]
+    if cls == "fold":
+        return [line(x1, y1, x2, y2, "fold-halo"), line(x1, y1, x2, y2, "fold")]
+    return [line(x1, y1, x2, y2, cls)]
 
 
 def _draw_ruler(x: float, y: float, length: float, vertical: bool = False) -> str:
@@ -101,7 +125,12 @@ def _draw_ruler(x: float, y: float, length: float, vertical: bool = False) -> st
     return group(items, gid="ruler-v")
 
 
-def _draw_legend(x: float, y: float) -> str:
+def _draw_legend(x: float, y: float, show_guides: bool) -> str:
+    pin_note = (
+        "바닥·키캡 가이드는 핀으로 찍어 안쪽에 표시하세요."
+        if show_guides
+        else "스프링은 구멍 중앙에 맞춰 연필 뒤끝 등으로 눌러 붙이세요."
+    )
     return group(
         [
             line(x, y, x + 9, y, "cut"),
@@ -112,8 +141,8 @@ def _draw_legend(x: float, y: float) -> str:
             rect(x, y + 7.4, 9, 3.0, "guide"),
             text(x + 11, y + 9.6, "빗금: 풀칠 면 (A=세로 모서리, B=바닥 안쪽)", "small"),
             text(x, y + 14.5, "주의: 스프링은 A띠 첫 칸 인쇄면에 B띠 첫 칸 뒷면을 붙입니다 (B띠 첫 칸 인쇄면 풀칠 금지).", "small"),
-            text(x, y + 18.7, "베이스 A1~A4·B1~B3 날개는 모두 풀칠합니다. 바닥·키캡 가이드는 핀으로 찍어 안쪽에 표시하세요.", "small"),
-            text(x, y + 22.9, "스프링 S1~S4는 종이 결을 맞추기 위해 모두 세로 방향으로 배치했습니다.", "small"),
+            text(x, y + 18.7, f"베이스 A1~A4·B1~B3 날개는 모두 풀칠합니다. {pin_note}", "small"),
+            text(x, y + 22.9, "스프링 띠는 공유 칼선(간격 0)으로 한 번씩만 잘라 분리합니다.", "small"),
         ],
         gid="legend",
     )
@@ -153,20 +182,26 @@ def _render_base_svg_layer(
         if fragment:
             art_layers.append(group([fragment], transform=p.transform, clip_path=cid))
 
-    # Glue tab hatches behind lines
     tabs_bg = [poly(t.points, "glue") for t in net.tabs]
 
-    # Mask cutout holes white after art so skins can draw seamless backgrounds
-    hole_masks = [rect(h.x, h.y, h.size, h.size, "hole-clear") for h in net.holes]
+    # Inset hole white masks by bleed so inward cut drift never exposes a white rim
+    hole_masks = []
+    for h in net.holes:
+        inset = min(bleed, h.size * 0.25)
+        hole_masks.append(rect(h.x + inset, h.y + inset, h.size - 2.0 * inset, h.size - 2.0 * inset, "hole-clear"))
 
-    # Cut & fold lines ALWAYS on top of artwork
-    line_items = [
-        f'<path d="{path_d(net.outer_contour, closed=True)}" class="cut"/>',
-        *[line(a[0], a[1], b[0], b[1], "fold") for a, b in net.fold_segments],
-        *[rect(h.x, h.y, h.size, h.size, "cut") for h in net.holes],
-    ]
+    # Cut & fold lines ALWAYS on top of artwork, with subtle white halos for dark walls
+    line_items: list[str] = []
+    for a, b in net.fold_segments:
+        line_items.extend(_stroke_line(a[0], a[1], b[0], b[1], "fold"))
+    line_items.extend(_stroke_path(path_d(net.outer_contour, closed=True), "cut"))
+    for h in net.holes:
+        line_items.extend(_stroke_rect(h.x, h.y, h.size, h.size, "cut"))
 
-    # Technical labels & spring guides strictly controlled by style.show_guides_on_art
+    # Hidden tab labels ALWAYS render so assembly instructions always match the printed sheet
+    tab_labels = [text(t.label_pos[0], t.label_pos[1], t.label, "tiny") for t in net.tabs]
+
+    # Visible technical labels & spring guides strictly gated by style.show_guides_on_art
     label_items: list[str] = []
     if style.show_guides_on_art:
         for h in net.holes:
@@ -175,9 +210,6 @@ def _render_base_svg_layer(
         for idx, cx, cy, sz in net.spring_guides:
             label_items.append(rect(cx - sz / 2.0, cy - sz / 2.0, sz, sz, "guide"))
             label_items.append(text(cx, cy, f"스프링 {idx + 1}", "tiny"))
-        for t in net.tabs:
-            label_items.append(text(t.label_pos[0], t.label_pos[1], t.label, "tiny"))
-
         y_bot_end = net.top_y + 2.0 * spec.base.depth_mm + spec.base.height_mm
         label_items.append(
             text(
@@ -190,7 +222,7 @@ def _render_base_svg_layer(
             )
         )
 
-    return group(tabs_bg + art_layers + hole_masks + line_items + label_items, gid="base-net")
+    return group(tabs_bg + art_layers + hole_masks + line_items + tab_labels + label_items, gid="base-net")
 
 
 def _render_keycap_svg_layer(
@@ -202,7 +234,6 @@ def _render_keycap_svg_layer(
     clip_map: dict[tuple[str, int | None, str | None], str],
 ) -> str:
     art_layers: list[str] = []
-    # Exposed height on keycap wall at typical spring rest midpoint
     rest_mid = (spec.spring.target_rest_min_mm + spec.spring.target_rest_max_mm) / 2.0
     visible_wall_h = max(0.0, min(spec.keycap.height_mm, rest_mid - spec.base.height_mm))
     for p in kc.panels:
@@ -227,89 +258,141 @@ def _render_keycap_svg_layer(
             art_layers.append(group([fragment], transform=p.transform, clip_path=cid))
 
     tabs_bg = [poly(t.points, "glue") for t in kc.tabs]
-    lines = [
-        f'<path d="{path_d(kc.outer_contour, closed=True)}" class="cut"/>',
-        *[line(a[0], a[1], b[0], b[1], "fold") for a, b in kc.fold_segments],
-    ]
+    lines: list[str] = []
+    for a, b in kc.fold_segments:
+        lines.extend(_stroke_line(a[0], a[1], b[0], b[1], "fold"))
+    lines.extend(_stroke_path(path_d(kc.outer_contour, closed=True), "cut"))
     return group(tabs_bg + art_layers + lines, gid=f"keycap-{kc.index + 1}")
 
 
-def _render_spring_layer(
-    sp: SpringStripNet,
+def _render_keycap_row(
+    spec: ClickerSpec,
+    keycaps: list[KeycapNet],
+    skin: DesignSkin,
+    bleed: float,
+    clip_map: dict[tuple[str, int | None, str | None], str],
+    group_id: str = "keycaps",
+) -> str:
+    """Render horizontally abutting keycaps (gap=0) with a single outer cut path and shared interior cuts."""
+    items: list[str] = []
+    rest_mid = (spec.spring.target_rest_min_mm + spec.spring.target_rest_max_mm) / 2.0
+    visible_wall_h = max(0.0, min(spec.keycap.height_mm, rest_mid - spec.base.height_mm))
+    for kc in keycaps:
+        art_layers: list[str] = []
+        for p in kc.panels:
+            cid = clip_map[(p.part, p.index, p.side)]
+            if p.part == "keycap_top":
+                fragment = skin.paint_keycap_top(
+                    PanelCtx(part="keycap_top", width=p.width, height=p.height, bleed=bleed, index=kc.index)
+                )
+            else:
+                fragment = skin.paint_keycap_wall(
+                    PanelCtx(
+                        part="keycap_wall",
+                        width=p.width,
+                        height=p.height,
+                        bleed=bleed,
+                        index=kc.index,
+                        side=p.side,
+                        visible_height_mm=visible_wall_h,
+                    )
+                )
+            if fragment:
+                art_layers.append(group([fragment], transform=p.transform, clip_path=cid))
+        tabs_bg = [poly(t.points, "glue") for t in kc.tabs]
+        folds: list[str] = []
+        for a, b in kc.fold_segments:
+            folds.extend(_stroke_line(a[0], a[1], b[0], b[1], "fold"))
+        items.append(group(tabs_bg + art_layers + folds, gid=f"keycap-{kc.index + 1}"))
+
+    # Combined outer contour: walk left->right along top (outer[16..19] + outer[0..5]),
+    # then right->left along bottom (outer[6..15]), skipping duplicate seam vertices.
+    perimeter: list[tuple[float, float]] = []
+    for i, kc in enumerate(keycaps):
+        o = kc.outer_contour
+        perimeter.extend(o[16:20] if i == 0 else o[17:20])
+        perimeter.extend(o[0:6])
+    for i in range(len(keycaps) - 1, -1, -1):
+        o = keycaps[i].outer_contour
+        perimeter.extend(o[6:16] if i == len(keycaps) - 1 else o[7:16])
+
+    cut_items = _stroke_path(path_d(perimeter, closed=True), "cut")
+    for kc in keycaps[:-1]:
+        top_pt = kc.outer_contour[5]
+        bot_pt = kc.outer_contour[6]
+        cut_items.extend(_stroke_line(top_pt[0], top_pt[1], bot_pt[0], bot_pt[1], "cut"))
+    items.append(group(cut_items, gid=f"{group_id}-cuts"))
+    return group(items, gid=group_id)
+
+
+def _render_spring_group(
+    springs: list[SpringStripNet],
     skin: DesignSkin,
     style: ThemeStyle,
-    clip_id: str,
+    clip_ids: list[str],
+    group_id: str,
 ) -> str:
-    # Always hand normalized local frame (0,0)..(length,width) to the skin.
-    art = skin.paint_spring_strip(
-        SpringCtx(
-            index=sp.index,
-            pair=sp.pair,  # type: ignore[arg-type]
-            name=sp.name,
-            width=sp.width,
-            length=sp.length,
-            cells=sp.cells,
-        )
-    )
+    """Render side-by-side vertical spring strips with zero gap, white glue ends, and shared cut lines."""
     items: list[str] = []
-    if art:
-        tf = (
-            f"translate({fmt(sp.x)} {fmt(sp.y)})"
-            if sp.horizontal
-            else f"translate({fmt(sp.x + sp.width)} {fmt(sp.y)}) rotate(90)"
+    for sp, clip_id in zip(springs, clip_ids):
+        art = skin.paint_spring_strip(
+            SpringCtx(
+                index=sp.index,
+                pair=sp.pair,  # type: ignore[arg-type]
+                name=sp.name,
+                width=sp.width,
+                length=sp.length,
+                cells=sp.cells,
+            )
         )
-        items.append(group([art], transform=tf, clip_path=clip_id))
+        strip_items: list[str] = []
+        if art:
+            tf = (
+                f"translate({fmt(sp.x)} {fmt(sp.y)})"
+                if sp.horizontal
+                else f"translate({fmt(sp.x + sp.width)} {fmt(sp.y)}) rotate(90)"
+            )
+            strip_items.append(group([art], transform=tf, clip_path=clip_id))
 
-    w = sp.length if sp.horizontal else sp.width
-    h = sp.width if sp.horizontal else sp.length
-
-    # Glue zone hatches:
-    #   A strip: FIRST cell hatched (glue B1 BACK onto A1 printed face) + LAST cell hatched (glue B11 BACK onto A11)
-    #   B strip: FIRST cell NOT hatched (B1 printed face touches A2 fold — gluing it jams the first hinge!)
-    #            + LAST cell hatched (attach spring to keycap ceiling or base floor)
-    if sp.horizontal:
-        if sp.pair == "A":
-            items.append(rect(sp.x, sp.y, sp.width, sp.width, "glue"))
-        items.append(rect(sp.x + (sp.cells - 1) * sp.width, sp.y, sp.width, sp.width, "glue"))
-        items.append(rect(sp.x, sp.y, w, h, "cut"))
-        items.extend(line(a[0], a[1], b[0], b[1], "fold") for a, b in sp.fold_segments)
-        if style.show_guides_on_art:
+        # Keep first & last cells white (better glue adhesion + crisp labels hidden after assembly).
+        if sp.horizontal:
+            strip_items.append(rect(sp.x, sp.y, sp.width, sp.width, "end-white"))
+            strip_items.append(rect(sp.x + (sp.cells - 1) * sp.width, sp.y, sp.width, sp.width, "end-white"))
+            if sp.pair == "A":
+                strip_items.append(rect(sp.x, sp.y, sp.width, sp.width, "glue"))
+            strip_items.append(rect(sp.x + (sp.cells - 1) * sp.width, sp.y, sp.width, sp.width, "glue"))
+            for a, b in sp.fold_segments:
+                strip_items.extend(_stroke_line(a[0], a[1], b[0], b[1], "fold"))
             c1x, c1y = sp.x + sp.width / 2.0, sp.y + sp.width / 2.0
             c2x, c2y = sp.x + (sp.cells - 0.5) * sp.width, sp.y + sp.width / 2.0
-            items.append(text(c1x, c1y - 2.0, sp.name, "label"))
-            items.append(text(c1x, c1y + 2.0, "풀칠(B뒤)" if sp.pair == "A" else "풀칠금지", "tiny"))
-            items.append(text(c2x, c2y, "B끝접착" if sp.pair == "A" else "상/하부착", "tiny"))
-    else:
-        if sp.pair == "A":
-            items.append(rect(sp.x, sp.y, sp.width, sp.width, "glue"))
-        items.append(rect(sp.x, sp.y + (sp.cells - 1) * sp.width, sp.width, sp.width, "glue"))
-        items.append(rect(sp.x, sp.y, w, h, "cut"))
-        items.extend(line(a[0], a[1], b[0], b[1], "fold") for a, b in sp.fold_segments)
-        if style.show_guides_on_art:
+            strip_items.append(text(c1x, c1y - 1.9, sp.name, "label"))
+            strip_items.append(text(c1x, c1y + 1.9, "풀칠" if sp.pair == "A" else "풀칠금지", "tiny"))
+            strip_items.append(text(c2x, c2y, "B끝접착" if sp.pair == "A" else "상/하부착", "tiny"))
+        else:
+            strip_items.append(rect(sp.x, sp.y, sp.width, sp.width, "end-white"))
+            strip_items.append(rect(sp.x, sp.y + (sp.cells - 1) * sp.width, sp.width, sp.width, "end-white"))
+            if sp.pair == "A":
+                strip_items.append(rect(sp.x, sp.y, sp.width, sp.width, "glue"))
+            strip_items.append(rect(sp.x, sp.y + (sp.cells - 1) * sp.width, sp.width, sp.width, "glue"))
+            for a, b in sp.fold_segments:
+                strip_items.extend(_stroke_line(a[0], a[1], b[0], b[1], "fold"))
             c1x, c1y = sp.x + sp.width / 2.0, sp.y + sp.width / 2.0
             c2x, c2y = sp.x + sp.width / 2.0, sp.y + (sp.cells - 0.5) * sp.width
-            items.append(text(c1x, c1y - 2.0, sp.name, "label"))
-            items.append(text(c1x, c1y + 2.0, "풀칠(B뒤)" if sp.pair == "A" else "풀칠금지", "tiny"))
-            items.append(text(c2x, c2y, "B끝접착" if sp.pair == "A" else "상/하부착", "tiny"))
-    return group(items, gid=f"spring-{sp.name}")
+            strip_items.append(text(c1x, c1y - 1.9, sp.name, "label"))
+            strip_items.append(text(c1x, c1y + 1.9, "풀칠" if sp.pair == "A" else "풀칠금지", "tiny"))
+            strip_items.append(text(c2x, c2y, "B끝접착" if sp.pair == "A" else "상/하부착", "tiny"))
+        items.append(group(strip_items, gid=f"spring-{sp.name}"))
 
-
-def _can_fit_single_page(spec: ClickerSpec) -> bool:
-    """Return True when base, 4 keycaps in one row, and 8 vertical spring strips fit on one sheet."""
-    b = spec.base
-    k = spec.keycap
-    sp = spec.spring
-    pw, ph = spec.page.width_mm, spec.page.height_mm
-    m = spec.page.safe_margin_mm
-    springs_w = b.count * 2 * sp.width_mm + (b.count * 2 - 1) * 2.5
-    top_row_w = b.net_width_mm + 12.0 + springs_w
-    keycaps_w = b.count * k.net_span_mm + (b.count - 1) * 5.0
-    total_h = 17.5 + max(b.net_height_mm + 5.0, sp.length_mm + 3.0) + 5.0 + k.net_span_mm + 24.0
-    return (
-        top_row_w <= pw - 2.0 * m
-        and keycaps_w <= pw - 2.0 * m - 60.0
-        and total_h <= ph - m
-    )
+    # Deduplicated cut lines: one outer rect + single shared interior vertical dividers
+    x0 = springs[0].x
+    y0 = springs[0].y
+    total_w = sum(sp.width for sp in springs)
+    total_h = springs[0].length
+    cut_items = _stroke_rect(x0, y0, total_w, total_h, "cut")
+    for sp in springs[1:]:
+        cut_items.extend(_stroke_line(sp.x, y0, sp.x, y0 + total_h, "cut"))
+    items.append(group(cut_items, gid=f"{group_id}-cuts"))
+    return group(items, gid=group_id)
 
 
 def _build_compact_single_page(spec: ClickerSpec, skin: DesignSkin, style: ThemeStyle, bleed: float) -> SheetBundle:
@@ -318,26 +401,32 @@ def _build_compact_single_page(spec: ClickerSpec, skin: DesignSkin, style: Theme
     base_x0, base_y0 = 14.0, 17.5
     base_net = build_base_net(spec, base_x0, base_y0, bleed=bleed)
 
-    # All 8 spring strips vertical in one row on the upper right (unified paper grain)
-    sx0 = base_x0 + spec.base.net_width_mm + 12.0
+    # All 8 spring strips vertical, zero gap (single shared cut lines)
+    sx0 = base_x0 + spec.base.net_width_mm + 20.0
     sy0 = 20.5
-    sgap = 2.5
     p1_springs: list[SpringStripNet] = []
     slot = 0
     for key_i in range(spec.base.count):
         for pair in ("A", "B"):
             p1_springs.append(
-                build_spring_strip(spec, key_i, pair, sx0 + slot * (spec.spring.width_mm + sgap), sy0, horizontal=False)
+                build_spring_strip(spec, key_i, pair, sx0 + slot * spec.spring.width_mm, sy0, horizontal=False)
             )
             slot += 1
 
-    # All 4 keycaps in one horizontal row below the base
-    gx, gy, kgap = 14.0, 125.0, 5.0
+    # All 4 keycaps abutting in one horizontal row below the base (zero gap, shared vertical cut lines)
+    gx, gy, kgap = 14.0, 125.0, 0.0
     span = spec.keycap.net_span_mm
-    keycaps = [
-        build_keycap_net(spec, i, gx + i * (span + kgap), gy, bleed=bleed)
-        for i in range(spec.base.count)
-    ]
+    count = spec.base.count
+    keycaps = []
+    for i in range(count):
+        shared: list[str] = []
+        if i > 0:
+            shared.append("W")
+        if i < count - 1:
+            shared.append("E")
+        keycaps.append(
+            build_keycap_net(spec, i, gx + i * (span + kgap), gy, bleed=bleed, shared_sides=tuple(shared))  # type: ignore[arg-type]
+        )
 
     panel_clips: list[tuple[str, PanelPlacement]] = []
     base_clip_map: dict[tuple[str, int | None, str | None], str] = {}
@@ -358,8 +447,15 @@ def _build_compact_single_page(spec: ClickerSpec, skin: DesignSkin, style: Theme
         for i, sp in enumerate(p1_springs)
     ]
 
+    center_note = (
+        "가이드는 핀으로 찍어\n안쪽에 표시하세요."
+        if style.show_guides_on_art
+        else "구멍 중앙에 맞춰\n도구로 눌러 붙이세요."
+    ).splitlines()
+
     compact_legend = group(
         [
+            text(226.0, 129.0, "키캡·스프링: 공유 칼선(간격 0)", "small"),
             line(226.0, 134.0, 234.0, 134.0, "cut"),
             text(236.0, 134.7, "실선: 자르는 선", "small"),
             line(226.0, 139.0, 234.0, 139.0, "fold"),
@@ -369,9 +465,9 @@ def _build_compact_single_page(spec: ClickerSpec, skin: DesignSkin, style: Theme
             text(236.0, 145.0, "빗금: 풀칠 면", "small"),
             text(226.0, 151.0, "A=모서리, B=바닥 안쪽", "small"),
             text(226.0, 156.0, "B띠 첫 칸 인쇄면:", "small"),
-            text(226.0, 160.2, "풀칠 금지 (A2 닿음)", "small"),
-            text(226.0, 166.0, "가이드는 핀으로 찍어", "small"),
-            text(226.0, 170.2, "안쪽에 표시하세요.", "small"),
+            text(226.0, 160.2, "풀칠 금지 (A띠 둘째 칸 닿음)", "small"),
+            text(226.0, 166.0, center_note[0], "small"),
+            text(226.0, 170.2, center_note[1], "small"),
         ],
         gid="legend",
     )
@@ -383,12 +479,16 @@ def _build_compact_single_page(spec: ClickerSpec, skin: DesignSkin, style: Theme
         _render_base_svg_layer(spec, base_net, skin, style, bleed, base_clip_map),
         text(
             sx0,
-            18.0,
-            f"스프링 4세트 (각 {spec.spring.width_mm:g}×{spec.spring.length_mm:g} mm, {spec.spring.cells}칸 · 세로 결 통일)",
+            16.6,
+            f"스프링 4세트 (각 {spec.spring.width_mm:g}×{spec.spring.length_mm:g} mm, {spec.spring.cells}칸 · 공유 칼선)",
             "small",
         ),
-        *[_render_spring_layer(sp, skin, style, sp_clips[i][0]) for i, sp in enumerate(p1_springs)],
-        *[_render_keycap_svg_layer(spec, kc, skin, style, bleed, kc_clip_map) for kc in keycaps],
+        *[
+            text(sp.x + sp.width / 2.0, sp.y - 1.4, f"{sp.index + 1}{sp.pair}", "tiny")
+            for sp in p1_springs
+        ],
+        _render_spring_group(p1_springs, skin, style, [c[0] for c in sp_clips], "springs-p1"),
+        _render_keycap_row(spec, keycaps, skin, bleed, kc_clip_map, "keycaps"),
         compact_legend,
         _draw_ruler(280.0, 128.0, spec.print.ruler_mm, vertical=True),
         text(14.0, 179.5, "권장 조립 순서:", "small", font_weight="700"),
@@ -400,7 +500,7 @@ def _build_compact_single_page(spec: ClickerSpec, skin: DesignSkin, style: Theme
             f"3. 끝칸을 임시로 잡고 단독 자연 높이 {spec.spring.target_rest_min_mm:g}~{spec.spring.target_rest_max_mm:g}mm 확인 뒤, 길면 양 띠 2칸씩 자르고 새 끝칸끼리 붙입니다.",
             "small",
         ),
-        text(14.0, 196.3, "4. 구멍으로 스프링을 바닥 중앙에 붙이고, 양면테이프로 키캡 천장 안쪽에 씌워 동작을 확인합니다.", "small"),
+        text(14.0, 196.3, "4. 구멍으로 스프링을 넣어 연필 뒤끝 등으로 바닥 중앙에 붙이고, 양면테이프로 키캡 천장 안쪽에 씌웁니다.", "small"),
         _draw_ruler(225.0, 185.0, spec.print.ruler_mm, vertical=False),
     ]
     page1_svg = wrap_svg(
@@ -420,21 +520,15 @@ def _build_compact_single_page(spec: ClickerSpec, skin: DesignSkin, style: Theme
     )
 
 
-def build_sheets(spec: ClickerSpec, skin: DesignSkin) -> SheetBundle:
-    style = skin.style()
-    bleed = spec.print.bleed_mm if style.bleed_mm is None else style.bleed_mm
-    if _can_fit_single_page(spec):
-        return _build_compact_single_page(spec, skin, style, bleed)
-
+def _build_two_page(spec: ClickerSpec, skin: DesignSkin, style: ThemeStyle, bleed: float) -> SheetBundle:
     pw, ph = spec.page.width_mm, spec.page.height_mm
 
-    # Page 1 geometry: base net on the left + spring set 1 (VERTICAL to match S2~S4 grain!) + H/V rulers
     base_x0 = 14.0
     base_y0 = 17.5
     base_net = build_base_net(spec, base_x0, base_y0, bleed=bleed)
     p1_springs = [
-        build_spring_strip(spec, 0, "A", 234.0, 20.5, horizontal=False),
-        build_spring_strip(spec, 0, "B", 253.0, 20.5, horizontal=False),
+        build_spring_strip(spec, 0, "A", 236.0, 20.5, horizontal=False),
+        build_spring_strip(spec, 0, "B", 236.0 + spec.spring.width_mm, 20.5, horizontal=False),
     ]
 
     p1_panel_clips: list[tuple[str, PanelPlacement]] = []
@@ -454,9 +548,9 @@ def build_sheets(spec: ClickerSpec, skin: DesignSkin) -> SheetBundle:
         text(pw - 14.0, 11.2, "A4 가로 · 100% 실제 크기로 인쇄 (페이지 맞춤 해제)", "small", text_anchor="end"),
         line(14.0, 13.6, pw - 14.0, 13.6, "guide"),
         _render_base_svg_layer(spec, base_net, skin, style, bleed, p1_clip_map),
-        text(234.0, 18.0, f"스프링 1세트 ({spec.spring.width_mm:g}×{spec.spring.length_mm:g}, {spec.spring.cells}칸)", "small"),
-        *[_render_spring_layer(sp, skin, style, p1_spring_clips[i][0]) for i, sp in enumerate(p1_springs)],
-        _draw_legend(14.0, 165.0),
+        text(236.0, 18.0, f"스프링 1세트 ({spec.spring.width_mm:g}×{spec.spring.length_mm:g}, {spec.spring.cells}칸 · 공유 칼선)", "small"),
+        _render_spring_group(p1_springs, skin, style, [c[0] for c in p1_spring_clips], "springs-p1"),
+        _draw_legend(14.0, 165.0, style.show_guides_on_art),
         _draw_ruler(160.0, 174.0, spec.print.ruler_mm, vertical=False),
         _draw_ruler(278.0, 60.0, spec.print.ruler_mm, vertical=True),
     ]
@@ -469,7 +563,6 @@ def build_sheets(spec: ClickerSpec, skin: DesignSkin) -> SheetBundle:
         _make_css(style, spec),
     )
 
-    # Page 2 geometry: 4 keycaps (2x2 on left) + 3 spring sets (6 vertical strips on right) + H/V rulers
     gx, gy, gap = 16.0, 19.0, 8.0
     span = spec.keycap.net_span_mm
     keycaps = [
@@ -479,7 +572,7 @@ def build_sheets(spec: ClickerSpec, skin: DesignSkin) -> SheetBundle:
         build_keycap_net(spec, 3, gx + span + gap, gy + span + gap, bleed=bleed),
     ]
     p2_springs: list[SpringStripNet] = []
-    sx0, sy0, sgap = 169.5, 20.5, 2.0
+    sx0, sy0 = 174.0, 20.5
     slot_idx = 0
     for key_i in range(1, spec.base.count):
         for pair in ("A", "B"):
@@ -488,7 +581,7 @@ def build_sheets(spec: ClickerSpec, skin: DesignSkin) -> SheetBundle:
                     spec,
                     key_i,
                     pair,
-                    sx0 + slot_idx * (spec.spring.width_mm + sgap),
+                    sx0 + slot_idx * spec.spring.width_mm,
                     sy0,
                     horizontal=False,
                 )
@@ -529,10 +622,10 @@ def build_sheets(spec: ClickerSpec, skin: DesignSkin) -> SheetBundle:
         text(
             sx0,
             18.0,
-            f"스프링 3세트 (각 {spec.spring.width_mm:g}×{spec.spring.length_mm:g} mm, {spec.spring.cells}칸)",
+            f"스프링 3세트 (각 {spec.spring.width_mm:g}×{spec.spring.length_mm:g} mm, {spec.spring.cells}칸 · 공유 칼선)",
             "small",
         ),
-        *[_render_spring_layer(sp, skin, style, p2_spring_clips[i][0]) for i, sp in enumerate(p2_springs)],
+        _render_spring_group(p2_springs, skin, style, [c[0] for c in p2_spring_clips], "springs-p2"),
         _draw_ruler(281.5, 60.0, spec.print.ruler_mm, vertical=True),
     ]
     page2_svg = wrap_svg(
@@ -551,3 +644,13 @@ def build_sheets(spec: ClickerSpec, skin: DesignSkin) -> SheetBundle:
         p1_springs=p1_springs,
         p2_springs=p2_springs,
     )
+
+
+def build_sheets(spec: ClickerSpec, skin: DesignSkin) -> SheetBundle:
+    style = skin.style()
+    bleed = spec.print.bleed_mm if style.bleed_mm is None else style.bleed_mm
+    # Try compact 1-page layout first; fall back to 2-page layout if actual validation fails.
+    compact = _build_compact_single_page(spec, skin, style, bleed)
+    if validate_layout(spec, compact.base_net, compact.keycaps, compact.p1_springs, compact.p2_springs).ok:
+        return compact
+    return _build_two_page(spec, skin, style, bleed)
