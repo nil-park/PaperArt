@@ -20,12 +20,19 @@ from .svg import fmt, group, line, path_d, poly, rect, text, wrap_svg
 
 @dataclass(frozen=True)
 class SheetBundle:
-    page1_svg: str
-    page2_svg: str
+    pages_svg: tuple[str, ...]
     base_net: BaseNet
     keycaps: list[KeycapNet]
     p1_springs: list[SpringStripNet]
     p2_springs: list[SpringStripNet]
+
+    @property
+    def page1_svg(self) -> str:
+        return self.pages_svg[0]
+
+    @property
+    def page2_svg(self) -> str:
+        return self.pages_svg[1] if len(self.pages_svg) > 1 else ""
 
 
 def _make_defs(style: ThemeStyle, spec: ClickerSpec, panels: list[tuple[str, PanelPlacement]]) -> list[str]:
@@ -287,9 +294,138 @@ def _render_spring_layer(
     return group(items, gid=f"spring-{sp.name}")
 
 
+def _can_fit_single_page(spec: ClickerSpec) -> bool:
+    """Return True when base, 4 keycaps in one row, and 8 vertical spring strips fit on one sheet."""
+    b = spec.base
+    k = spec.keycap
+    sp = spec.spring
+    pw, ph = spec.page.width_mm, spec.page.height_mm
+    m = spec.page.safe_margin_mm
+    springs_w = b.count * 2 * sp.width_mm + (b.count * 2 - 1) * 2.5
+    top_row_w = b.net_width_mm + 12.0 + springs_w
+    keycaps_w = b.count * k.net_span_mm + (b.count - 1) * 5.0
+    total_h = 17.5 + max(b.net_height_mm + 5.0, sp.length_mm + 3.0) + 5.0 + k.net_span_mm + 24.0
+    return (
+        top_row_w <= pw - 2.0 * m
+        and keycaps_w <= pw - 2.0 * m - 60.0
+        and total_h <= ph - m
+    )
+
+
+def _build_compact_single_page(spec: ClickerSpec, skin: DesignSkin, style: ThemeStyle, bleed: float) -> SheetBundle:
+    pw, ph = spec.page.width_mm, spec.page.height_mm
+
+    base_x0, base_y0 = 14.0, 17.5
+    base_net = build_base_net(spec, base_x0, base_y0, bleed=bleed)
+
+    # All 8 spring strips vertical in one row on the upper right (unified paper grain)
+    sx0 = base_x0 + spec.base.net_width_mm + 12.0
+    sy0 = 20.5
+    sgap = 2.5
+    p1_springs: list[SpringStripNet] = []
+    slot = 0
+    for key_i in range(spec.base.count):
+        for pair in ("A", "B"):
+            p1_springs.append(
+                build_spring_strip(spec, key_i, pair, sx0 + slot * (spec.spring.width_mm + sgap), sy0, horizontal=False)
+            )
+            slot += 1
+
+    # All 4 keycaps in one horizontal row below the base
+    gx, gy, kgap = 14.0, 125.0, 5.0
+    span = spec.keycap.net_span_mm
+    keycaps = [
+        build_keycap_net(spec, i, gx + i * (span + kgap), gy, bleed=bleed)
+        for i in range(spec.base.count)
+    ]
+
+    panel_clips: list[tuple[str, PanelPlacement]] = []
+    base_clip_map: dict[tuple[str, int | None, str | None], str] = {}
+    for idx, p in enumerate(base_net.panels):
+        cid = f"clip-base-{idx}"
+        panel_clips.append((cid, p))
+        base_clip_map[(p.part, p.index, p.side)] = cid
+
+    kc_clip_map: dict[tuple[str, int | None, str | None], str] = {}
+    for kc in keycaps:
+        for p_idx, p in enumerate(kc.panels):
+            cid = f"clip-kc{kc.index}-{p_idx}"
+            panel_clips.append((cid, p))
+            kc_clip_map[(p.part, p.index, p.side)] = cid
+
+    sp_clips = [
+        (f"clip-sp-{i}", PanelPlacement("spring", sp.index, None, sp.length, sp.width, "", 0.0, 0.0, sp.length, sp.width))
+        for i, sp in enumerate(p1_springs)
+    ]
+
+    compact_legend = group(
+        [
+            line(226.0, 134.0, 234.0, 134.0, "cut"),
+            text(236.0, 134.7, "실선: 자르는 선", "small"),
+            line(226.0, 139.0, 234.0, 139.0, "fold"),
+            text(236.0, 139.7, "점선: 인쇄면 바깥 접기", "small"),
+            rect(226.0, 142.8, 8.0, 3.0, "glue"),
+            rect(226.0, 142.8, 8.0, 3.0, "guide"),
+            text(236.0, 145.0, "빗금: 풀칠 면", "small"),
+            text(226.0, 151.0, "A=모서리, B=바닥 안쪽", "small"),
+            text(226.0, 156.0, "B띠 첫 칸 인쇄면:", "small"),
+            text(226.0, 160.2, "풀칠 금지 (A2 닿음)", "small"),
+            text(226.0, 166.0, "가이드는 핀으로 찍어", "small"),
+            text(226.0, 170.2, "안쪽에 표시하세요.", "small"),
+        ],
+        gid="legend",
+    )
+
+    body = [
+        text(14.0, 11.2, f"{skin.title} — 1/1 (표준 1u 키보드 크기 {spec.keycap.width_mm:g}mm · A4 1장)", "title"),
+        text(pw - 14.0, 11.2, "A4 가로 · 100% 실제 크기로 인쇄 (페이지 맞춤 해제)", "small", text_anchor="end"),
+        line(14.0, 13.6, pw - 14.0, 13.6, "guide"),
+        _render_base_svg_layer(spec, base_net, skin, style, bleed, base_clip_map),
+        text(
+            sx0,
+            18.0,
+            f"스프링 4세트 (각 {spec.spring.width_mm:g}×{spec.spring.length_mm:g} mm, {spec.spring.cells}칸 · 세로 결 통일)",
+            "small",
+        ),
+        *[_render_spring_layer(sp, skin, style, sp_clips[i][0]) for i, sp in enumerate(p1_springs)],
+        *[_render_keycap_svg_layer(spec, kc, skin, style, bleed, kc_clip_map) for kc in keycaps],
+        compact_legend,
+        _draw_ruler(280.0, 128.0, spec.print.ruler_mm, vertical=True),
+        text(14.0, 179.5, "권장 조립 순서:", "small", font_weight="700"),
+        text(14.0, 183.7, "1. 베이스 A1~A4·B1~B3 날개를 모두 붙여 상자를 닫고, 키캡 날개 4개를 옆면 안쪽에 붙여 뚜껑을 만듭니다.", "small"),
+        text(14.0, 187.9, "2. A띠 첫 칸 인쇄면에 B띠 첫 칸 뒷면을 90°로 붙여 지그재그 접습니다 (B띠 첫 칸 인쇄면 풀칠 금지).", "small"),
+        text(
+            14.0,
+            192.1,
+            f"3. 끝칸을 임시로 잡고 단독 자연 높이 {spec.spring.target_rest_min_mm:g}~{spec.spring.target_rest_max_mm:g}mm 확인 뒤, 길면 양 띠 2칸씩 자르고 새 끝칸끼리 붙입니다.",
+            "small",
+        ),
+        text(14.0, 196.3, "4. 구멍으로 스프링을 바닥 중앙에 붙이고, 양면테이프로 키캡 천장 안쪽에 씌워 동작을 확인합니다.", "small"),
+        _draw_ruler(225.0, 185.0, spec.print.ruler_mm, vertical=False),
+    ]
+    page1_svg = wrap_svg(
+        pw,
+        ph,
+        f"{spec.name} ({skin.name}) - Page 1/1",
+        _make_defs(style, spec, panel_clips + sp_clips),
+        body,
+        _make_css(style, spec),
+    )
+    return SheetBundle(
+        pages_svg=(page1_svg,),
+        base_net=base_net,
+        keycaps=keycaps,
+        p1_springs=p1_springs,
+        p2_springs=[],
+    )
+
+
 def build_sheets(spec: ClickerSpec, skin: DesignSkin) -> SheetBundle:
     style = skin.style()
     bleed = spec.print.bleed_mm if style.bleed_mm is None else style.bleed_mm
+    if _can_fit_single_page(spec):
+        return _build_compact_single_page(spec, skin, style, bleed)
+
     pw, ph = spec.page.width_mm, spec.page.height_mm
 
     # Page 1 geometry: base net on the left + spring set 1 (VERTICAL to match S2~S4 grain!) + H/V rulers
@@ -409,8 +545,7 @@ def build_sheets(spec: ClickerSpec, skin: DesignSkin) -> SheetBundle:
     )
 
     return SheetBundle(
-        page1_svg=page1_svg,
-        page2_svg=page2_svg,
+        pages_svg=(page1_svg, page2_svg),
         base_net=base_net,
         keycaps=keycaps,
         p1_springs=p1_springs,

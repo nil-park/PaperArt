@@ -53,18 +53,25 @@ def main() -> int:
     out_dir = Path(args.out) if args.out else ROOT / "dist" / skin.name
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    p1_svg = out_dir / "page1.svg"
-    p2_svg = out_dir / "page2.svg"
-    html_path = out_dir / f"{skin.name}_a4.html"
+    # Remove stale page*.svg / page*.png from previous runs with a different page count
+    for stale in out_dir.glob("page*.svg"):
+        stale.unlink()
+    for stale in out_dir.glob("page*.png"):
+        stale.unlink()
 
-    p1_svg.write_text(sheets.page1_svg, encoding="utf-8")
-    p2_svg.write_text(sheets.page2_svg, encoding="utf-8")
+    svg_paths: list[Path] = []
+    for idx, svg_text in enumerate(sheets.pages_svg, start=1):
+        p = out_dir / f"page{idx}.svg"
+        p.write_text(svg_text, encoding="utf-8")
+        svg_paths.append(p)
+
+    html_path = out_dir / f"{skin.name}_a4.html"
     html_path.write_text(
-        build_print_html(spec, f"{skin.title} (A4 1:1)", sheets.page1_svg, sheets.page2_svg),
+        build_print_html(spec, f"{skin.title} (A4 1:1)", sheets.pages_svg),
         encoding="utf-8",
     )
 
-    print(f"OK: {skin.name} ({spec.name})")
+    print(f"OK: {skin.name} ({spec.name}, {len(sheets.pages_svg)} page(s))")
     print(f"  Base net : {spec.base.net_width_mm:g} x {spec.base.net_height_mm:g} mm")
     print(f"  Keycap   : {spec.keycap.width_mm:g} x {spec.keycap.width_mm:g} x {spec.keycap.height_mm:g} mm "
           f"(hole {spec.base.hole_mm:g} mm, clearance {spec.clearance_per_side_mm:g} mm/side)")
@@ -77,20 +84,22 @@ def main() -> int:
         print(f"  PDF      : {pdf_path}")
 
     if args.png:
-        p1_png = out_dir / "page1.png"
-        p2_png = out_dir / "page2.png"
-        render_png(spec, sheets.page1_svg, p1_png, dpi=args.dpi)
-        render_png(spec, sheets.page2_svg, p2_png, dpi=args.dpi)
-        print(f"  PNG      : {p1_png}, {p2_png}")
+        png_paths: list[Path] = []
+        for idx, svg_text in enumerate(sheets.pages_svg, start=1):
+            p = out_dir / f"page{idx}.png"
+            render_png(spec, svg_text, p, dpi=args.dpi)
+            png_paths.append(p)
+        print(f"  PNG      : {', '.join(str(p) for p in png_paths)}")
 
     if args.do_print or args.print_dry_run:
-        p1_print = out_dir / f"page1_{args.print_dpi}dpi.png"
-        p2_print = out_dir / f"page2_{args.print_dpi}dpi.png"
-        render_png(spec, sheets.page1_svg, p1_print, dpi=args.print_dpi)
-        render_png(spec, sheets.page2_svg, p2_print, dpi=args.print_dpi)
+        print_paths: list[Path] = []
+        for idx, svg_text in enumerate(sheets.pages_svg, start=1):
+            p = out_dir / f"page{idx}_{args.print_dpi}dpi.png"
+            render_png(spec, svg_text, p, dpi=args.print_dpi)
+            print_paths.append(p)
         out = print_pages(
             spec,
-            [p1_print, p2_print],
+            print_paths,
             printer_name=args.printer,
             dry_run=args.print_dry_run and not args.do_print,
             job_name=f"PaperArt {skin.name} ({spec.name})",

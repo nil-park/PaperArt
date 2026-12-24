@@ -218,17 +218,16 @@ class PaperArtTests(unittest.TestCase):
             tmp_path.unlink(missing_ok=True)
 
     def test_guides_off_and_bleed_only_on_cut_edges(self) -> None:
-        ET.fromstring(self.sheets.page1_svg)
-        ET.fromstring(self.sheets.page2_svg)
+        for svg_text in self.sheets.pages_svg:
+            ET.fromstring(svg_text)
         custom = build_sheets(self.spec, DummyColorSkin())
-        ET.fromstring(custom.page1_svg)
-        ET.fromstring(custom.page2_svg)
+        for svg_text in custom.pages_svg:
+            ET.fromstring(svg_text)
         # No guide overlay text inside art nets when show_guides_on_art=False
         ns_svg = {"svg": "http://www.w3.org/2000/svg"}
-        p1_root = ET.fromstring(custom.page1_svg)
-        p2_root = ET.fromstring(custom.page2_svg)
         art_texts: list[str] = []
-        for root in (p1_root, p2_root):
+        for svg_text in custom.pages_svg:
+            root = ET.fromstring(svg_text)
             for g in root.findall(".//svg:g", ns_svg):
                 gid = g.attrib.get("id", "")
                 if gid == "base-net" or gid.startswith("keycap-") or gid.startswith("spring-"):
@@ -253,7 +252,7 @@ class PaperArtTests(unittest.TestCase):
         self.assertTrue(all(not sp.horizontal for sp in all_sp))
         # B strip first cell must NOT have a glue hatch (only A strip gets 2 glue rects)
         ns_svg = {"svg": "http://www.w3.org/2000/svg"}
-        for svg_text in (self.sheets.page1_svg, self.sheets.page2_svg):
+        for svg_text in self.sheets.pages_svg:
             root = ET.fromstring(svg_text)
             for g in root.findall(".//svg:g", ns_svg):
                 gid = g.attrib.get("id", "")
@@ -275,6 +274,20 @@ class PaperArtTests(unittest.TestCase):
             self.assertTrue(any("odd" in e for e in rep.errors))
         finally:
             tmp_path.unlink(missing_ok=True)
+
+    def test_default_1u_single_page_and_large_two_pages(self) -> None:
+        self.assertEqual(len(self.sheets.pages_svg), 1)
+        large = load_spec(ROOT / "specs" / "clicker_1x4_large.json")
+        large_sheets = build_sheets(large, self.skin)
+        self.assertEqual(len(large_sheets.pages_svg), 2)
+        rep = validate_layout(
+            large,
+            large_sheets.base_net,
+            large_sheets.keycaps,
+            large_sheets.p1_springs,
+            large_sheets.p2_springs,
+        )
+        self.assertTrue(rep.ok, msg="\n".join(rep.errors))
 
     def test_no_duplicate_fold_segments(self) -> None:
         def norm(seg):

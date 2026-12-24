@@ -1,6 +1,6 @@
 {
-  "name": "clicker_1x4_poc",
-  "description": "1x4 paper keycap clicker (A4 landscape 2-page layout, 80g plain paper PoC baseline)",
+  "name": "clicker_1x4_1u",
+  "description": "1x4 standard keyboard 1u keycap clicker (A4 landscape 1-page layout, 18mm keycap, 80g paper PoC)",
   "page": {
     "width_mm": 297.0,
     "height_mm": 210.0,
@@ -11,30 +11,30 @@
     "thickness_mm": 0.10
   },
   "keycap": {
-    "width_mm": 26.0,
-    "height_mm": 22.0,
-    "tab_depth_mm": 8.0,
-    "tab_taper_mm": 4.0
+    "width_mm": 18.0,
+    "height_mm": 15.0,
+    "tab_depth_mm": 6.0,
+    "tab_taper_mm": 3.0
   },
   "base": {
     "count": 4,
-    "hole_mm": 28.5,
-    "hole_gap_mm": 6.0,
-    "margin_left_mm": 10.0,
-    "margin_right_mm": 10.0,
-    "margin_top_mm": 6.75,
-    "margin_bottom_mm": 6.75,
-    "height_mm": 20.0,
-    "bottom_tab_depth_mm": 10.0,
-    "bottom_tab_taper_mm": 11.0,
-    "corner_tab_depth_mm": 10.0,
-    "corner_tab_taper_mm": 4.0
+    "hole_mm": 20.0,
+    "hole_gap_mm": 4.0,
+    "margin_left_mm": 8.0,
+    "margin_right_mm": 8.0,
+    "margin_top_mm": 6.0,
+    "margin_bottom_mm": 6.0,
+    "height_mm": 13.0,
+    "bottom_tab_depth_mm": 8.0,
+    "bottom_tab_taper_mm": 9.0,
+    "corner_tab_depth_mm": 8.0,
+    "corner_tab_taper_mm": 3.0
   },
   "spring": {
-    "width_mm": 16.0,
-    "cells": 11,
-    "target_rest_min_mm": 28.0,
-    "target_rest_max_mm": 32.0
+    "width_mm": 11.0,
+    "cells": 9,
+    "target_rest_min_mm": 18.0,
+    "target_rest_max_mm": 21.0
   },
   "print": {
     "bleed_mm": 0.0,

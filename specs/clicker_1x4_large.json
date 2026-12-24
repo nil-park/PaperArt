@@ -1,0 +1,46 @@
+{
+  "name": "clicker_1x4_large",
+  "description": "1x4 oversized toy paper keycap clicker (A4 landscape 2-page layout, 26mm keycap)",
+  "page": {
+    "width_mm": 297.0,
+    "height_mm": 210.0,
+    "safe_margin_mm": 10.0
+  },
+  "paper": {
+    "gsm": 80,
+    "thickness_mm": 0.10
+  },
+  "keycap": {
+    "width_mm": 26.0,
+    "height_mm": 22.0,
+    "tab_depth_mm": 8.0,
+    "tab_taper_mm": 4.0
+  },
+  "base": {
+    "count": 4,
+    "hole_mm": 28.5,
+    "hole_gap_mm": 6.0,
+    "margin_left_mm": 10.0,
+    "margin_right_mm": 10.0,
+    "margin_top_mm": 6.75,
+    "margin_bottom_mm": 6.75,
+    "height_mm": 20.0,
+    "bottom_tab_depth_mm": 10.0,
+    "bottom_tab_taper_mm": 11.0,
+    "corner_tab_depth_mm": 10.0,
+    "corner_tab_taper_mm": 4.0
+  },
+  "spring": {
+    "width_mm": 16.0,
+    "cells": 11,
+    "target_rest_min_mm": 28.0,
+    "target_rest_max_mm": 32.0
+  },
+  "print": {
+    "bleed_mm": 0.0,
+    "ruler_mm": 50.0,
+    "cut_stroke_mm": 0.35,
+    "fold_stroke_mm": 0.25,
+    "guide_stroke_mm": 0.16
+  }
+}

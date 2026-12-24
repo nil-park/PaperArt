@@ -182,15 +182,16 @@ def validate_spec(spec: ClickerSpec) -> ValidationReport:
         errors.append(
             f"Compressed spring (~{compressed_practical_mm:.1f} mm) is too thick for keycap height ({k.height_mm} mm)."
         )
-    # Retention invariant: keep at least 10 mm of keycap skirt inside the hole at rest height
+    # Retention invariant: keep at least 45% of keycap height (capped at 10 mm) inside the hole at rest
     min_skirt = b.height_mm + k.height_mm - sp.target_rest_max_mm
+    required_skirt = min(10.0, k.height_mm * 0.45)
     if min_skirt < 0:
         errors.append(
             f"Target spring rest height ({sp.target_rest_max_mm} mm) ejects keycap skirt from base ({b.height_mm + k.height_mm} mm)."
         )
-    elif min_skirt < 10.0:
+    elif min_skirt < required_skirt:
         warnings.append(
-            f"Target spring rest height ({sp.target_rest_max_mm} mm) leaves only {min_skirt:.1f} mm of skirt inside base (< 10 mm)."
+            f"Target spring rest height ({sp.target_rest_max_mm} mm) leaves only {min_skirt:.1f} mm of skirt inside base (< {required_skirt:.1f} mm)."
         )
 
     # Check base fits on A4 landscape
@@ -286,11 +287,21 @@ def validate_layout(
                         f"Springs {group_sp[i].name} and {group_sp[j].name} overlap on {page_label}."
                     )
 
-    # Non-overlap check for page 1 base vs page 1 springs
+    # Non-overlap check for base vs springs sharing page 1
     bx0, by0, bx1, by1 = _bbox(base_net.outer_contour)
     for sp in p1_springs:
         sx0, sy0, sx1, sy1 = _spring_bbox(sp)
         if sx0 < bx1 and bx0 < sx1 and sy0 < by1 and by0 < sy1:
             errors.append(f"Spring {sp.name} overlaps base net on page 1.")
+
+    # When 1-page compact mode puts all keycaps on page 1 (p2_springs empty and keycaps inside p1 region)
+    if not p2_springs:
+        for i, (kx0, ky0, kx1, ky1) in enumerate(kc_bboxes):
+            if kx0 < bx1 and bx0 < kx1 and ky0 < by1 and by0 < ky1:
+                errors.append(f"Keycap #{i + 1} overlaps base net on page 1.")
+            for sp in p1_springs:
+                sx0, sy0, sx1, sy1 = _spring_bbox(sp)
+                if sx0 < kx1 and kx0 < sx1 and sy0 < ky1 and ky0 < sy1:
+                    errors.append(f"Spring {sp.name} overlaps keycap #{i + 1} on page 1.")
 
     return ValidationReport(errors=errors, warnings=warnings)

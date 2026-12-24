@@ -25,13 +25,17 @@ class PocBlankSkin(BaseSkin):
     def paint_keycap_top(self, ctx: PanelCtx) -> str:
         cx, cy = ctx.width / 2.0, ctx.height / 2.0
         idx = (ctx.index or 0) + 1
+        off_top = min(5.2, ctx.height * 0.27)
+        off_dim = min(5.2, ctx.height * 0.20)
+        off_hint = min(8.3, ctx.height * 0.36)
+        cross = min(2.0, ctx.height * 0.08)
         return "\n".join(
             [
-                line(cx - 2.0, cy, cx + 2.0, cy, "guide"),
-                line(cx, cy - 2.0, cx, cy + 2.0, "guide"),
-                text(cx, cy - 5.2, f"키캡 #{idx}", "label"),
-                text(cx, cy + 5.2, f"{ctx.width:g}×{ctx.height:g}", "tiny"),
-                text(cx, cy + 8.3, "뒷면 스프링", "tiny"),
+                line(cx - cross, cy, cx + cross, cy, "guide"),
+                line(cx, cy - cross, cx, cy + cross, "guide"),
+                text(cx, cy - off_top, f"키캡 #{idx}", "label"),
+                text(cx, cy + off_dim, f"{ctx.width:g}×{ctx.height:g}", "tiny"),
+                text(cx, cy + off_hint, "뒷면 스프링", "tiny"),
             ]
         )
 
