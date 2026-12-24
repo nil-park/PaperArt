@@ -68,6 +68,8 @@ class PaperArtTests(unittest.TestCase):
             self.sheets.keycaps,
             self.sheets.p1_springs,
             self.sheets.p2_springs,
+            bleed=self.sheets.bleed_mm,
+            base_bbox=self.sheets.base_bbox,
         )
         self.assertTrue(report.ok, msg="\n".join(report.errors))
 
@@ -239,7 +241,7 @@ class PaperArtTests(unittest.TestCase):
         for forbidden in ("구멍 ", "스프링 ", "키캡 ", "뒷면 스프링", "베이스:"):
             self.assertFalse(any(forbidden in t for t in all_art_texts), msg=f"Leaked {forbidden}: {all_art_texts}")
         self.assertTrue(any("A1" == t for t in all_art_texts))
-        self.assertTrue(any("풀칠금지" == t for t in all_art_texts))
+        self.assertFalse(any("풀칠" in t for t in all_art_texts))
         # Bleed expands E/W base wall clipX to -1.0, while N/S stay at 0.0
         ew = [p for p in custom.base_net.panels if p.part == "base_wall" and p.side in ("E", "W")]
         ns = [p for p in custom.base_net.panels if p.part == "base_wall" and p.side in ("N", "S")]
@@ -250,7 +252,7 @@ class PaperArtTests(unittest.TestCase):
             self.assertAlmostEqual(p.clip_x, 0.0, places=4)
             self.assertAlmostEqual(p.clip_w, p.width, places=4)
 
-    def test_spring_grain_unified_and_even_cells_rejected(self) -> None:
+    def test_spring_grain_unified_and_clean_strips(self) -> None:
         all_sp = self.sheets.p1_springs + self.sheets.p2_springs
         self.assertEqual(len(all_sp), 8)
         # All 8 strips share vertical grain and abut with zero gap (single shared cut lines)
@@ -268,18 +270,18 @@ class PaperArtTests(unittest.TestCase):
         cut_lines = [l for l in cuts_group.findall("./svg:line", ns_svg) if l.attrib.get("class") == "cut"]
         self.assertEqual(len(cut_rects), 1)
         self.assertEqual(len(cut_lines), len(all_sp) - 1)
-        # B strip first cell must NOT have a glue hatch (only A strip gets 2 glue rects)
+        # Spring strips stay clean (no white end boxes, glue hatches, or attachment labels)
         for svg_text in self.sheets.pages_svg:
             root = ET.fromstring(svg_text)
             for g in root.findall(".//svg:g", ns_svg):
                 gid = g.attrib.get("id", "")
                 if gid.startswith("spring-"):
-                    glue_count = sum(1 for r in g.findall("./svg:rect", ns_svg) if r.attrib.get("class") == "glue")
-                    expected_glue = 2 if gid.endswith("-A") else 1
-                    self.assertEqual(glue_count, expected_glue, msg=f"{gid} expected {expected_glue} glue rects")
-        self.assertEqual(self.spec.spring.cells % 2, 1)
+                    for r in g.findall("./svg:rect", ns_svg):
+                        self.assertNotIn(r.attrib.get("class"), ("glue", "end-white"))
+                    self.assertEqual(g.findall(".//svg:text", ns_svg), [])
+        # Fewer than 3 cells must still fail validation
         data = json.loads((ROOT / "specs" / "clicker_1x4.json").read_text(encoding="utf-8"))
-        data["spring"]["cells"] = 10
+        data["spring"]["cells"] = 2
         with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False, encoding="utf-8") as f:
             json.dump(data, f)
             tmp_path = Path(f.name)
@@ -287,10 +289,16 @@ class PaperArtTests(unittest.TestCase):
             bad = load_spec(tmp_path)
             bad_sheets = build_sheets(bad, self.skin)
             rep = validate_layout(
-                bad, bad_sheets.base_net, bad_sheets.keycaps, bad_sheets.p1_springs, bad_sheets.p2_springs
+                bad,
+                bad_sheets.base_net,
+                bad_sheets.keycaps,
+                bad_sheets.p1_springs,
+                bad_sheets.p2_springs,
+                bleed=bad_sheets.bleed_mm,
+                base_bbox=bad_sheets.base_bbox,
             )
             self.assertFalse(rep.ok)
-            self.assertTrue(any("odd" in e for e in rep.errors))
+            self.assertTrue(any(">= 3" in e for e in rep.errors))
         finally:
             tmp_path.unlink(missing_ok=True)
 
@@ -301,13 +309,13 @@ class PaperArtTests(unittest.TestCase):
         span = self.spec.keycap.net_span_mm
         self.assertEqual(len(keycaps), 4)
         for i in range(len(keycaps) - 1):
-            self.assertAlmostEqual(keycaps[i].x0 + span, keycaps[i + 1].x0, places=4)
-        # All tabs across all keycaps in the zero-gap row must stay strictly disjoint
+            self.assertAlmostEqual(keycaps[i].y0 + span, keycaps[i + 1].y0, places=4)
+        # All tabs across all keycaps in the zero-gap column must stay strictly disjoint
         all_tabs = [t for kc in keycaps for t in kc.tabs]
         tab_errors: list[str] = []
-        check_tabs_disjoint("keycap-row", all_tabs, tab_errors)
+        check_tabs_disjoint("keycap-col", all_tabs, tab_errors)
         self.assertEqual(tab_errors, [])
-        # Single outer closed cut path + exactly N-1 interior shared vertical cut lines
+        # Single outer closed cut path + exactly N-1 interior shared horizontal cut lines
         ns_svg = {"svg": "http://www.w3.org/2000/svg"}
         p1_root = ET.fromstring(self.sheets.pages_svg[0])
         cuts_group = p1_root.find(".//svg:g[@id='keycaps-cuts']", ns_svg)
@@ -322,14 +330,14 @@ class PaperArtTests(unittest.TestCase):
             kc_group = p1_root.find(f".//svg:g[@id='keycap-{kc.index + 1}']", ns_svg)
             assert kc_group is not None
             self.assertEqual([e for e in kc_group.iter() if e.attrib.get("class") == "cut"], [])
-        # Shared E/W edges carry bleed=0 while unshared outer edges retain bleed=1.0
+        # Shared N/S edges carry bleed=0 while unshared outer edges retain bleed=1.0
         custom = build_sheets(self.spec, DummyColorSkin())
         h = self.spec.keycap.height_mm
         for kc in custom.keycaps:
             for p in kc.panels:
                 if p.part != "keycap_wall":
                     continue
-                is_shared = (p.side == "W" and kc.index > 0) or (p.side == "E" and kc.index < len(custom.keycaps) - 1)
+                is_shared = (p.side == "N" and kc.index > 0) or (p.side == "S" and kc.index < len(custom.keycaps) - 1)
                 expected_h = h if is_shared else h + 1.0
                 self.assertAlmostEqual(
                     p.clip_h,
@@ -349,6 +357,8 @@ class PaperArtTests(unittest.TestCase):
             large_sheets.keycaps,
             large_sheets.p1_springs,
             large_sheets.p2_springs,
+            bleed=large_sheets.bleed_mm,
+            base_bbox=large_sheets.base_bbox,
         )
         self.assertTrue(rep.ok, msg="\n".join(rep.errors))
 
@@ -358,7 +368,15 @@ class PaperArtTests(unittest.TestCase):
         skin = load_design("example_classic")
         for spec in (self.spec, large):
             sheets = build_sheets(spec, skin)
-            rep = validate_layout(spec, sheets.base_net, sheets.keycaps, sheets.p1_springs, sheets.p2_springs)
+            rep = validate_layout(
+                spec,
+                sheets.base_net,
+                sheets.keycaps,
+                sheets.p1_springs,
+                sheets.p2_springs,
+                bleed=sheets.bleed_mm,
+                base_bbox=sheets.base_bbox,
+            )
             self.assertTrue(rep.ok, msg=f"example_classic/{spec.name}: {rep.errors}")
             for svg_text in sheets.pages_svg:
                 root = ET.fromstring(svg_text)
@@ -373,7 +391,7 @@ class PaperArtTests(unittest.TestCase):
                             )
                     elif gid.startswith("spring-"):
                         texts = [el.text for el in g.findall(".//svg:text", ns_svg) if el.text]
-                        self.assertTrue(any("풀칠" in t for t in texts), msg=f"Missing spring glue label in {gid}")
+                        self.assertEqual(texts, [], msg=f"Unexpected spring text in {gid}: {texts}")
 
     def test_unknown_preset_fill_raises(self) -> None:
         from paperart.designs.preset import PresetSkin
@@ -462,6 +480,7 @@ class PaperArtTests(unittest.TestCase):
             self.sheets.p1_springs,
             self.sheets.p2_springs,
             bleed=huge_sheets.bleed_mm,
+            base_bbox=self.sheets.base_bbox,
         )
         self.assertFalse(huge_rep_on_compact.ok)
         self.assertEqual(len(huge_sheets.pages_svg), 2)
@@ -483,6 +502,7 @@ class PaperArtTests(unittest.TestCase):
                 sheets.p1_springs,
                 sheets.p2_springs,
                 bleed=sheets.bleed_mm,
+                base_bbox=sheets.base_bbox,
             )
             self.assertTrue(rep.ok, msg="\n".join(rep.errors))
         finally:

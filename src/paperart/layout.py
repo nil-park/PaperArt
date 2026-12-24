@@ -27,6 +27,7 @@ class SheetBundle:
     p1_springs: list[SpringStripNet]
     p2_springs: list[SpringStripNet]
     bleed_mm: float = 0.0
+    base_bbox: tuple[float, float, float, float] | None = None
 
     @property
     def page1_svg(self) -> str:
@@ -142,15 +143,15 @@ def _draw_legend(x: float, y: float, show_guides: bool) -> str:
             text(x + 11, y + 5.1, "점선: 접는 선 (인쇄면이 바깥으로 오게 접기)", "small"),
             rect(x, y + 7.4, 9, 3.0, "glue"),
             rect(x, y + 7.4, 9, 3.0, "guide"),
-            text(x + 11, y + 9.6, "빗금: 풀칠 면 (A=세로 모서리, B=바닥 안쪽)", "small"),
+            text(x + 11, y + 9.6, "빗금: 풀칠 면 (베이스 A=세로 모서리, B=바닥 안쪽)", "small"),
             text(
                 x,
                 y + 14.5,
-                "주의: 스프링은 A띠 첫 칸 인쇄면에 B띠 첫 칸 뒷면을 붙입니다 (B띠 첫 칸 인쇄면 풀칠 금지).",
+                "스프링 띠 2개를 90°로 붙여 교차 접은 뒤, 남는 끝칸은 자유롭게 접착하거나 자르세요.",
                 "small",
             ),
             text(x, y + 18.7, f"베이스 A1~A4·B1~B3 날개는 모두 풀칠합니다. {pin_note}", "small"),
-            text(x, y + 22.9, "스프링 띠는 공유 칼선(간격 0)으로 한 번씩만 잘라 분리합니다.", "small"),
+            text(x, y + 22.9, "키캡·스프링 띠는 공유 칼선(간격 0)으로 한 번씩만 잘라 분리합니다.", "small"),
         ],
         gid="legend",
     )
@@ -284,7 +285,7 @@ def _render_keycap_svg_layer(
     return group(body + cuts, gid=f"keycap-{kc.index + 1}")
 
 
-def _render_keycap_row(
+def _render_keycap_column(
     spec: ClickerSpec,
     keycaps: list[KeycapNet],
     skin: DesignSkin,
@@ -292,31 +293,30 @@ def _render_keycap_row(
     clip_map: dict[tuple[str, int | None, str | None], str],
     group_id: str = "keycaps",
 ) -> str:
-    """Render horizontally abutting keycaps (gap=0) with a single outer cut path and shared interior cuts."""
+    """Render vertically abutting keycaps (gap=0) with a single outer cut path and shared interior cuts."""
     items = [
         group(_render_keycap_body(spec, kc, skin, bleed, clip_map), gid=f"keycap-{kc.index + 1}") for kc in keycaps
     ]
 
-    # Combined outer contour: walk left->right along top (outer[16..19] + outer[0..5]),
-    # then right->left along bottom (outer[6..15]), skipping duplicate seam vertices.
+    # Combined outer contour: walk top->bottom down right side (outer[0..10]),
+    # then bottom->top up left side (outer[11..19]), skipping duplicate seam vertices.
     perimeter: list[tuple[float, float]] = []
     for i, kc in enumerate(keycaps):
         o = kc.outer_contour
-        perimeter.extend(o[16:20] if i == 0 else o[17:20])
-        perimeter.extend(o[0:6])
+        perimeter.extend(o[0:11] if i == 0 else o[2:11])
     for i in range(len(keycaps) - 1, -1, -1):
         o = keycaps[i].outer_contour
-        perimeter.extend(o[6:16] if i == len(keycaps) - 1 else o[7:16])
+        perimeter.extend(o[11:20])
 
     # Draw all halos before all cut strokes so T-junction halos never break the outer cut line.
     perim_d = path_d(perimeter, closed=True)
     halo_items = [f'<path d="{perim_d}" class="cut-halo"/>']
     stroke_items = [f'<path d="{perim_d}" class="cut"/>']
     for kc in keycaps[:-1]:
-        top_pt = kc.outer_contour[5]
-        bot_pt = kc.outer_contour[6]
-        halo_items.append(line(top_pt[0], top_pt[1], bot_pt[0], bot_pt[1], "cut-halo"))
-        stroke_items.append(line(top_pt[0], top_pt[1], bot_pt[0], bot_pt[1], "cut"))
+        left_pt = kc.outer_contour[11]
+        right_pt = kc.outer_contour[10]
+        halo_items.append(line(left_pt[0], left_pt[1], right_pt[0], right_pt[1], "cut-halo"))
+        stroke_items.append(line(left_pt[0], left_pt[1], right_pt[0], right_pt[1], "cut"))
     items.append(group(halo_items + stroke_items, gid=f"{group_id}-cuts"))
     return group(items, gid=group_id)
 
@@ -328,7 +328,7 @@ def _render_spring_group(
     clip_ids: list[str],
     group_id: str,
 ) -> str:
-    """Render side-by-side vertical spring strips with zero gap, white glue ends, and shared cut lines."""
+    """Render abutting vertical spring strips with zero gap, clean solid faces, and shared cut lines."""
     items: list[str] = []
     for sp, clip_id in zip(springs, clip_ids):
         art = skin.paint_spring_strip(
@@ -349,34 +349,8 @@ def _render_spring_group(
                 else f"translate({fmt(sp.x + sp.width)} {fmt(sp.y)}) rotate(90)"
             )
             strip_items.append(group([art], transform=tf, clip_path=clip_id))
-
-        # Keep first & last cells white (better glue adhesion + crisp labels hidden after assembly).
-        if sp.horizontal:
-            strip_items.append(rect(sp.x, sp.y, sp.width, sp.width, "end-white"))
-            strip_items.append(rect(sp.x + (sp.cells - 1) * sp.width, sp.y, sp.width, sp.width, "end-white"))
-            if sp.pair == "A":
-                strip_items.append(rect(sp.x, sp.y, sp.width, sp.width, "glue"))
-            strip_items.append(rect(sp.x + (sp.cells - 1) * sp.width, sp.y, sp.width, sp.width, "glue"))
-            for a, b in sp.fold_segments:
-                strip_items.extend(_stroke_line(a[0], a[1], b[0], b[1], "fold"))
-            c1x, c1y = sp.x + sp.width / 2.0, sp.y + sp.width / 2.0
-            c2x, c2y = sp.x + (sp.cells - 0.5) * sp.width, sp.y + sp.width / 2.0
-            strip_items.append(text(c1x, c1y - 1.9, sp.name, "label"))
-            strip_items.append(text(c1x, c1y + 1.9, "풀칠" if sp.pair == "A" else "풀칠금지", "tiny"))
-            strip_items.append(text(c2x, c2y, "B끝접착" if sp.pair == "A" else "상/하부착", "tiny"))
-        else:
-            strip_items.append(rect(sp.x, sp.y, sp.width, sp.width, "end-white"))
-            strip_items.append(rect(sp.x, sp.y + (sp.cells - 1) * sp.width, sp.width, sp.width, "end-white"))
-            if sp.pair == "A":
-                strip_items.append(rect(sp.x, sp.y, sp.width, sp.width, "glue"))
-            strip_items.append(rect(sp.x, sp.y + (sp.cells - 1) * sp.width, sp.width, sp.width, "glue"))
-            for a, b in sp.fold_segments:
-                strip_items.extend(_stroke_line(a[0], a[1], b[0], b[1], "fold"))
-            c1x, c1y = sp.x + sp.width / 2.0, sp.y + sp.width / 2.0
-            c2x, c2y = sp.x + sp.width / 2.0, sp.y + (sp.cells - 0.5) * sp.width
-            strip_items.append(text(c1x, c1y - 1.9, sp.name, "label"))
-            strip_items.append(text(c1x, c1y + 1.9, "풀칠" if sp.pair == "A" else "풀칠금지", "tiny"))
-            strip_items.append(text(c2x, c2y, "B끝접착" if sp.pair == "A" else "상/하부착", "tiny"))
+        for a, b in sp.fold_segments:
+            strip_items.extend(_stroke_line(a[0], a[1], b[0], b[1], "fold"))
         items.append(group(strip_items, gid=f"spring-{sp.name}"))
 
     # Deduplicated cut lines: one outer rect + single shared interior vertical dividers
@@ -397,12 +371,16 @@ def _render_spring_group(
 def _build_compact_single_page(spec: ClickerSpec, skin: DesignSkin, style: ThemeStyle, bleed: float) -> SheetBundle:
     pw, ph = spec.page.width_mm, spec.page.height_mm
 
-    base_x0, base_y0 = 14.0, 17.5
-    base_net = build_base_net(spec, base_x0, base_y0, bleed=bleed)
+    # Rotate base net 90° CCW to maximize vertical room for wider/longer springs on 1 A4 sheet.
+    base_px, base_py = 12.0, 16.5
+    base_net = build_base_net(spec, 0.0, 0.0, bleed=bleed)
+    base_rot_w = spec.base.net_height_mm
+    base_rot_h = spec.base.net_width_mm
+    base_tf = f"translate({fmt(base_px)} {fmt(base_py + base_rot_h)}) rotate(-90)"
+    base_bbox = (base_px, base_py, base_px + base_rot_w, base_py + base_rot_h)
 
-    # All 8 spring strips vertical, zero gap (single shared cut lines)
-    sx0 = base_x0 + spec.base.net_width_mm + 20.0
-    sy0 = 20.5
+    # All 8 spring strips vertical, zero gap (single shared cut lines, unified paper grain)
+    sx0, sy0 = 108.0, 17.5
     p1_springs: list[SpringStripNet] = []
     slot = 0
     for key_i in range(spec.base.count):
@@ -412,18 +390,18 @@ def _build_compact_single_page(spec: ClickerSpec, skin: DesignSkin, style: Theme
             )
             slot += 1
 
-    # All 4 keycaps abutting in one horizontal row below the base (zero gap, shared vertical cut lines)
-    gx, gy, kgap = 14.0, 125.0, 0.0
+    # All 4 keycaps abutting in one vertical column (zero gap, shared horizontal cut lines)
+    gx, gy, kgap = 219.0, 17.5, 0.0
     span = spec.keycap.net_span_mm
     count = spec.base.count
     keycaps: list[KeycapNet] = []
     for i in range(count):
         shared: list[Side] = []
         if i > 0:
-            shared.append("W")
+            shared.append("N")
         if i < count - 1:
-            shared.append("E")
-        keycaps.append(build_keycap_net(spec, i, gx + i * (span + kgap), gy, bleed=bleed, shared_sides=tuple(shared)))
+            shared.append("S")
+        keycaps.append(build_keycap_net(spec, i, gx, gy + i * (span + kgap), bleed=bleed, shared_sides=tuple(shared)))
 
     panel_clips: list[tuple[str, PanelPlacement]] = []
     base_clip_map: dict[tuple[str, int | None, str | None], str] = {}
@@ -447,73 +425,42 @@ def _build_compact_single_page(spec: ClickerSpec, skin: DesignSkin, style: Theme
         for i, sp in enumerate(p1_springs)
     ]
 
-    center_note = (
-        "가이드는 핀으로 찍어\n안쪽에 표시하세요."
-        if style.show_guides_on_art
-        else "구멍 중앙에 맞춰\n도구로 눌러 붙이세요."
-    ).splitlines()
-
     compact_legend = group(
         [
-            text(226.0, 129.0, "키캡·스프링: 공유 칼선(간격 0)", "small"),
-            line(226.0, 134.0, 234.0, 134.0, "cut"),
-            text(236.0, 134.7, "실선: 자르는 선", "small"),
-            line(226.0, 139.0, 234.0, 139.0, "fold"),
-            text(236.0, 139.7, "점선: 인쇄면 바깥 접기", "small"),
-            rect(226.0, 142.8, 8.0, 3.0, "glue"),
-            rect(226.0, 142.8, 8.0, 3.0, "guide"),
-            text(236.0, 145.0, "빗금: 풀칠 면", "small"),
-            text(226.0, 151.0, "A=모서리, B=바닥 안쪽", "small"),
-            text(226.0, 156.0, "B띠 첫 칸 인쇄면:", "small"),
-            text(226.0, 160.2, "풀칠 금지 (A띠 둘째 칸 닿음)", "small"),
-            text(226.0, 166.0, center_note[0], "small"),
-            text(226.0, 170.2, center_note[1], "small"),
+            text(12.0, 155.0, "키캡·스프링: 공유 칼선(간격 0)", "small"),
+            line(12.0, 159.5, 20.0, 159.5, "cut"),
+            text(22.0, 160.2, "실선: 자르기  |  점선: 바깥 접기", "small"),
+            rect(12.0, 163.0, 8.0, 2.8, "glue"),
+            rect(12.0, 163.0, 8.0, 2.8, "guide"),
+            text(22.0, 165.1, "빗금: 풀칠 면 (베이스·키캡)", "small"),
         ],
         gid="legend",
     )
 
     body = [
-        text(14.0, 11.2, f"{skin.title} — 1/1 (표준 1u 키보드 크기 {spec.keycap.width_mm:g}mm · A4 1장)", "title"),
+        text(
+            14.0,
+            11.2,
+            f"{skin.title} — 1/1 (키캡 {spec.keycap.width_mm:g}mm · 스프링 {spec.spring.width_mm:g}mm×{spec.spring.cells}칸 · A4 1장)",
+            "title",
+        ),
         text(pw - 14.0, 11.2, "A4 가로 · 100% 실제 크기로 인쇄 (페이지 맞춤 해제)", "small", text_anchor="end"),
         line(14.0, 13.6, pw - 14.0, 13.6, "guide"),
-        _render_base_svg_layer(spec, base_net, skin, style, bleed, base_clip_map),
-        text(
-            sx0,
-            16.6,
-            f"스프링 4세트 (각 {spec.spring.width_mm:g}×{spec.spring.length_mm:g} mm, {spec.spring.cells}칸 · 공유 칼선)",
-            "small",
+        group(
+            [_render_base_svg_layer(spec, base_net, skin, style, bleed, base_clip_map)],
+            transform=base_tf,
+            gid="base-placed",
         ),
-        *[text(sp.x + sp.width / 2.0, sp.y - 1.4, f"{sp.index + 1}{sp.pair}", "tiny") for sp in p1_springs],
+        *[text(sp.x + sp.width / 2.0, sp.y - 1.5, f"{sp.index + 1}{sp.pair}", "tiny") for sp in p1_springs],
         _render_spring_group(p1_springs, skin, style, [c[0] for c in sp_clips], "springs-p1"),
-        _render_keycap_row(spec, keycaps, skin, bleed, kc_clip_map, "keycaps"),
+        _render_keycap_column(spec, keycaps, skin, bleed, kc_clip_map, "keycaps"),
         compact_legend,
-        _draw_ruler(280.0, 128.0, spec.print.ruler_mm, vertical=True),
-        text(14.0, 179.5, "권장 조립 순서:", "small", font_weight="700"),
-        text(
-            14.0,
-            183.7,
-            "1. 베이스 A1~A4·B1~B3 날개를 모두 붙여 상자를 닫고, 키캡 날개 4개를 옆면 안쪽에 붙여 뚜껑을 만듭니다.",
-            "small",
-        ),
-        text(
-            14.0,
-            187.9,
-            "2. A띠 첫 칸 인쇄면에 B띠 첫 칸 뒷면을 90°로 붙여 지그재그 접습니다 (B띠 첫 칸 인쇄면 풀칠 금지).",
-            "small",
-        ),
-        text(
-            14.0,
-            192.1,
-            f"3. 끝칸을 임시로 잡고 단독 자연 높이 {spec.spring.target_rest_min_mm:g}~{spec.spring.target_rest_max_mm:g}mm 확인 뒤, 길면 양 띠 2칸씩 자르고 새 끝칸끼리 붙입니다.",
-            "small",
-        ),
-        text(
-            14.0,
-            196.3,
-            "4. 구멍으로 스프링을 넣어 연필 뒤끝 등으로 바닥 중앙에 붙이고, 양면테이프로 키캡 천장 안쪽에 씌웁니다.",
-            "small",
-        ),
-        _draw_ruler(225.0, 185.0, spec.print.ruler_mm, vertical=False),
+        text(12.0, 170.0, "조립 순서:", "small", font_weight="700"),
+        text(12.0, 173.9, "1. 베이스·키캡 날개를 안쪽에 붙여 닫습니다.", "small"),
+        text(12.0, 177.8, "2. 스프링 띠 2개를 90°로 붙여 교차 접습니다.", "small"),
+        text(12.0, 181.7, "3. 구멍 중앙에 붙이고 양면테이프로 키캡 부착.", "small"),
+        _draw_ruler(14.0, 189.0, spec.print.ruler_mm, vertical=False),
+        _draw_ruler(278.0, 65.0, spec.print.ruler_mm, vertical=True),
     ]
     page1_svg = wrap_svg(
         pw,
@@ -530,6 +477,7 @@ def _build_compact_single_page(spec: ClickerSpec, skin: DesignSkin, style: Theme
         p1_springs=p1_springs,
         p2_springs=[],
         bleed_mm=bleed,
+        base_bbox=base_bbox,
     )
 
 
@@ -540,8 +488,8 @@ def _build_two_page(spec: ClickerSpec, skin: DesignSkin, style: ThemeStyle, blee
     base_y0 = 17.5
     base_net = build_base_net(spec, base_x0, base_y0, bleed=bleed)
     p1_springs = [
-        build_spring_strip(spec, 0, "A", 236.0, 20.5, horizontal=False),
-        build_spring_strip(spec, 0, "B", 236.0 + spec.spring.width_mm, 20.5, horizontal=False),
+        build_spring_strip(spec, 0, "A", 236.0, 17.5, horizontal=False),
+        build_spring_strip(spec, 0, "B", 236.0 + spec.spring.width_mm, 17.5, horizontal=False),
     ]
 
     p1_panel_clips: list[tuple[str, PanelPlacement]] = []
@@ -566,7 +514,7 @@ def _build_two_page(spec: ClickerSpec, skin: DesignSkin, style: ThemeStyle, blee
         _render_base_svg_layer(spec, base_net, skin, style, bleed, p1_clip_map),
         text(
             236.0,
-            18.0,
+            15.9,
             f"스프링 1세트 ({spec.spring.width_mm:g}×{spec.spring.length_mm:g}, {spec.spring.cells}칸 · 공유 칼선)",
             "small",
         ),
@@ -593,7 +541,7 @@ def _build_two_page(spec: ClickerSpec, skin: DesignSkin, style: ThemeStyle, blee
         build_keycap_net(spec, 3, gx + span + gap, gy + span + gap, bleed=bleed),
     ]
     p2_springs: list[SpringStripNet] = []
-    sx0, sy0 = 174.0, 20.5
+    sx0, sy0 = 174.0, 17.5
     slot_idx = 0
     for key_i in range(1, spec.base.count):
         for pair in ("A", "B"):
@@ -633,7 +581,7 @@ def _build_two_page(spec: ClickerSpec, skin: DesignSkin, style: ThemeStyle, blee
         text(16.0, 175.8, "권장 조립 순서:", "small", font_weight="700"),
         text(16.0, 179.6, "1. 베이스 A1~A4·B1~B3을 모두 붙여 상자를 닫고,", "small"),
         text(16.0, 183.1, "   키캡 날개 4개를 옆면 안쪽에 붙여 뚜껑을 만듭니다.", "small"),
-        text(16.0, 186.9, "2. A띠 첫 칸 인쇄면에 B띠 첫 칸 뒷면을 90° 붙여 접습니다.", "small"),
+        text(16.0, 186.9, "2. 스프링 띠 2개를 90°로 붙여 교차 접습니다.", "small"),
         text(
             16.0,
             190.7,
@@ -645,7 +593,7 @@ def _build_two_page(spec: ClickerSpec, skin: DesignSkin, style: ThemeStyle, blee
         _draw_ruler(112.0, 181.5, spec.print.ruler_mm, vertical=False),
         text(
             sx0,
-            18.0,
+            15.9,
             f"스프링 3세트 (각 {spec.spring.width_mm:g}×{spec.spring.length_mm:g} mm, {spec.spring.cells}칸 · 공유 칼선)",
             "small",
         ),
@@ -677,7 +625,13 @@ def build_sheets(spec: ClickerSpec, skin: DesignSkin) -> SheetBundle:
     # Try compact 1-page layout first; fall back to 2-page layout if actual validation fails.
     compact = _build_compact_single_page(spec, skin, style, bleed)
     if validate_layout(
-        spec, compact.base_net, compact.keycaps, compact.p1_springs, compact.p2_springs, bleed=bleed
+        spec,
+        compact.base_net,
+        compact.keycaps,
+        compact.p1_springs,
+        compact.p2_springs,
+        bleed=bleed,
+        base_bbox=compact.base_bbox,
     ).ok:
         return compact
     return _build_two_page(spec, skin, style, bleed)

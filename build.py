@@ -160,6 +160,7 @@ def main() -> int:
             sheets.p1_springs,
             sheets.p2_springs,
             bleed=sheets.bleed_mm,
+            base_bbox=sheets.base_bbox,
         )
         for w in report.warnings:
             print(f"[WARN] ({target}) {w}")

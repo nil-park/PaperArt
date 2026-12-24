@@ -167,10 +167,8 @@ def validate_spec(spec: ClickerSpec) -> ValidationReport:
         )
 
     # Spring dimensions & stroke physics
-    if sp.cells < 3 or sp.cells % 2 == 0:
-        errors.append(
-            f"Spring cells ({sp.cells}) must be an odd integer >= 3 so both end printed faces point outward."
-        )
+    if sp.cells < 3:
+        errors.append(f"Spring cells ({sp.cells}) must be >= 3.")
     if sp.width_mm >= k.width_mm - 2.0:
         errors.append(f"Spring width ({sp.width_mm} mm) is too wide to fit cleanly inside keycap ({k.width_mm} mm).")
     if sp.width_mm < k.width_mm * 0.4:
@@ -211,6 +209,7 @@ def validate_layout(
     p1_springs: list[SpringStripNet],
     p2_springs: list[SpringStripNet],
     bleed: float | None = None,
+    base_bbox: tuple[float, float, float, float] | None = None,
 ) -> ValidationReport:
     report = validate_spec(spec)
     errors = list(report.errors)
@@ -220,9 +219,10 @@ def validate_layout(
     if eff_bleed < 0:
         errors.append(f"Bleed ({eff_bleed:.2f} mm) must be non-negative.")
 
+    placed_base_bbox = _bbox(base_net.outer_contour) if base_bbox is None else base_bbox
     _check_outer_simple("base", base_net.outer_contour, errors)
     check_tabs_disjoint("base", base_net.tabs, errors)
-    _check_bbox_in_page("base", _bbox(base_net.outer_contour), spec, errors)
+    _check_bbox_in_page("base", placed_base_bbox, spec, errors)
 
     # Verify all 4 holes stay strictly inside base top rectangle
     for h in base_net.local_holes:
@@ -295,7 +295,7 @@ def validate_layout(
                     errors.append(f"Springs {group_sp[i].name} and {group_sp[j].name} overlap on {page_label}.")
 
     # Non-overlap check for base vs springs sharing page 1
-    bx0, by0, bx1, by1 = _bbox(base_net.outer_contour)
+    bx0, by0, bx1, by1 = placed_base_bbox
     for sp in p1_springs:
         sx0, sy0, sx1, sy1 = _spring_bbox(sp)
         if sx0 < bx1 and bx0 < sx1 and sy0 < by1 and by0 < sy1:
@@ -305,10 +305,14 @@ def validate_layout(
     if not p2_springs:
         check_bleed = max(0.0, eff_bleed)
         compact_reserved = (
-            ("legend", (225.0, 126.0, 275.0, 173.0)),
-            ("vertical ruler", (276.0, 124.0, 288.0, 180.0)),
-            ("horizontal ruler", (224.0, 180.0, 282.0, 192.0)),
+            ("legend", (12.0, 152.5, 100.0, 166.5)),
+            ("assembly notes", (12.0, 167.0, 100.0, 183.0)),
+            ("horizontal ruler", (12.0, 184.0, 72.0, 198.0)),
+            ("vertical ruler", (273.0, 60.0, 286.0, 120.0)),
         )
+        for rname, (rx0, ry0, rx1, ry1) in compact_reserved:
+            if bx0 < rx1 and rx0 < bx1 and by0 < ry1 and ry0 < by1:
+                errors.append(f"Base net overlaps {rname} on page 1.")
         for i, (kx0, ky0, kx1, ky1) in enumerate(kc_bboxes):
             ekx0, eky0, ekx1, eky1 = kx0 - check_bleed, ky0 - check_bleed, kx1 + check_bleed, ky1 + check_bleed
             if ekx0 < bx1 and bx0 < ekx1 and eky0 < by1 and by0 < eky1:
