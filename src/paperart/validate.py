@@ -263,71 +263,154 @@ def validate_layout(
     if actual != expected:
         errors.append(f"Expected {expected} spring strips (2 per keycap), got {actual}.")
 
-    # Pairwise non-overlap check for keycaps vs page 2 springs
-    kc_page = "page 1" if not p2_springs else "page 2"
-    kc_bboxes = [_bbox(kc.outer_contour) for kc in keycaps]
-    for i in range(len(kc_bboxes)):
-        for j in range(i + 1, len(kc_bboxes)):
-            ax0, ay0, ax1, ay1 = kc_bboxes[i]
-            bx0, by0, bx1, by1 = kc_bboxes[j]
-            if ax0 < bx1 - 1e-6 and bx0 < ax1 - 1e-6 and ay0 < by1 - 1e-6 and by0 < ay1 - 1e-6:
-                errors.append(f"Keycaps #{i + 1} and #{j + 1} bounding boxes overlap on {kc_page}.")
-    for sp in p2_springs:
-        sw = sp.length if sp.horizontal else sp.width
-        sh = sp.width if sp.horizontal else sp.length
-        sx0, sy0, sx1, sy1 = sp.x, sp.y, sp.x + sw, sp.y + sh
-        for i, (kx0, ky0, kx1, ky1) in enumerate(kc_bboxes):
-            if sx0 < kx1 and kx0 < sx1 and sy0 < ky1 and ky0 < sy1:
-                errors.append(f"Spring {sp.name} overlaps keycap #{i + 1} on page 2.")
+    def _rects_overlap(
+        a: tuple[float, float, float, float], b: tuple[float, float, float, float], eps: float = 1e-6
+    ) -> bool:
+        return a[0] < b[2] - eps and b[0] < a[2] - eps and a[1] < b[3] - eps and b[1] < a[3] - eps
 
-    # Pairwise non-overlap among spring strips on the same page
     def _spring_bbox(sp: SpringStripNet) -> tuple[float, float, float, float]:
         sw = sp.length if sp.horizontal else sp.width
         sh = sp.width if sp.horizontal else sp.length
         return (sp.x, sp.y, sp.x + sw, sp.y + sh)
 
+    # Pairwise non-overlap check for keycaps vs page 2 springs
+    check_bleed = max(0.0, eff_bleed)
+    kc_page = "page 1" if not p2_springs else "page 2"
+    kc_bboxes = [_bbox(kc.outer_contour) for kc in keycaps]
+    is_horiz_two_page = bool(p2_springs) and bool(p1_springs) and p1_springs[0].horizontal
+    for i in range(len(kc_bboxes)):
+        for j in range(i + 1, len(kc_bboxes)):
+            box_a = kc_bboxes[i]
+            box_b = kc_bboxes[j]
+            if p2_springs and not is_horiz_two_page:
+                # Vertical 2-page keycaps are separated and carry bleed on all outer sides.
+                box_a = (
+                    box_a[0] - check_bleed,
+                    box_a[1] - check_bleed,
+                    box_a[2] + check_bleed,
+                    box_a[3] + check_bleed,
+                )
+                box_b = (
+                    box_b[0] - check_bleed,
+                    box_b[1] - check_bleed,
+                    box_b[2] + check_bleed,
+                    box_b[3] + check_bleed,
+                )
+            if _rects_overlap(box_a, box_b):
+                errors.append(f"Keycaps #{i + 1} and #{j + 1} bounding boxes overlap on {kc_page}.")
+    for sp in p2_springs:
+        sbox = _spring_bbox(sp)
+        for i, (kx0, ky0, kx1, ky1) in enumerate(kc_bboxes):
+            ekbox = (kx0 - check_bleed, ky0 - check_bleed, kx1 + check_bleed, ky1 + check_bleed)
+            if _rects_overlap(sbox, ekbox):
+                errors.append(f"Spring {sp.name} overlaps keycap #{i + 1} on page 2.")
+
+    # Pairwise non-overlap among spring strips on the same page
     for page_label, group_sp in (("page 1", p1_springs), ("page 2", p2_springs)):
         for i in range(len(group_sp)):
-            ax0, ay0, ax1, ay1 = _spring_bbox(group_sp[i])
+            abox = _spring_bbox(group_sp[i])
             for j in range(i + 1, len(group_sp)):
-                bx0, by0, bx1, by1 = _spring_bbox(group_sp[j])
-                if ax0 < bx1 and bx0 < ax1 and ay0 < by1 and by0 < ay1:
+                if _rects_overlap(abox, _spring_bbox(group_sp[j])):
                     errors.append(f"Springs {group_sp[i].name} and {group_sp[j].name} overlap on {page_label}.")
 
-    # Non-overlap check for base vs springs sharing page 1
-    bx0, by0, bx1, by1 = placed_base_bbox
+    # Non-overlap check for base vs springs sharing page 1 (include bleed on horizontal 2-page)
+    base_check_bbox = (
+        (
+            placed_base_bbox[0] - check_bleed,
+            placed_base_bbox[1] - check_bleed,
+            placed_base_bbox[2] + check_bleed,
+            placed_base_bbox[3] + check_bleed,
+        )
+        if is_horiz_two_page
+        else placed_base_bbox
+    )
     for sp in p1_springs:
-        sx0, sy0, sx1, sy1 = _spring_bbox(sp)
-        if sx0 < bx1 and bx0 < sx1 and sy0 < by1 and by0 < sy1:
+        if _rects_overlap(_spring_bbox(sp), base_check_bbox):
             errors.append(f"Spring {sp.name} overlaps base net on page 1.")
 
     # When 1-page compact mode puts all keycaps on page 1 (p2_springs empty)
     if not p2_springs:
-        check_bleed = max(0.0, eff_bleed)
         compact_reserved = (
             ("legend", (12.0, 152.5, 100.0, 166.5)),
             ("assembly notes", (12.0, 167.0, 100.0, 183.0)),
             ("horizontal ruler", (12.0, 184.0, 72.0, 198.0)),
             ("vertical ruler", (273.0, 60.0, 286.0, 120.0)),
         )
-        for rname, (rx0, ry0, rx1, ry1) in compact_reserved:
-            if bx0 < rx1 and rx0 < bx1 and by0 < ry1 and ry0 < by1:
+        for rname, rbox in compact_reserved:
+            if _rects_overlap(placed_base_bbox, rbox):
                 errors.append(f"Base net overlaps {rname} on page 1.")
         for i, (kx0, ky0, kx1, ky1) in enumerate(kc_bboxes):
-            ekx0, eky0, ekx1, eky1 = kx0 - check_bleed, ky0 - check_bleed, kx1 + check_bleed, ky1 + check_bleed
-            if ekx0 < bx1 and bx0 < ekx1 and eky0 < by1 and by0 < eky1:
+            ekbox = (kx0 - check_bleed, ky0 - check_bleed, kx1 + check_bleed, ky1 + check_bleed)
+            if _rects_overlap(ekbox, placed_base_bbox):
                 errors.append(f"Keycap #{i + 1} overlaps base net on page 1.")
             for sp in p1_springs:
-                sx0, sy0, sx1, sy1 = _spring_bbox(sp)
-                if sx0 < ekx1 and ekx0 < sx1 and sy0 < eky1 and eky0 < sy1:
+                if _rects_overlap(_spring_bbox(sp), ekbox):
                     errors.append(f"Spring {sp.name} overlaps keycap #{i + 1} on page 1.")
-            for rname, (rx0, ry0, rx1, ry1) in compact_reserved:
-                if ekx0 < rx1 and rx0 < ekx1 and eky0 < ry1 and ry0 < eky1:
+            for rname, rbox in compact_reserved:
+                if _rects_overlap(ekbox, rbox):
                     errors.append(f"Keycap #{i + 1} overlaps {rname} on page 1.")
         for sp in p1_springs:
-            sx0, sy0, sx1, sy1 = _spring_bbox(sp)
-            for rname, (rx0, ry0, rx1, ry1) in compact_reserved:
-                if sx0 < rx1 and rx0 < sx1 and sy0 < ry1 and ry0 < sy1:
+            sbox = _spring_bbox(sp)
+            for rname, rbox in compact_reserved:
+                if _rects_overlap(sbox, rbox):
                     errors.append(f"Spring {sp.name} overlaps {rname} on page 1.")
+    elif is_horiz_two_page:
+        horiz_p1_reserved = (
+            ("legend", (228.0, 17.0, 286.0, 56.0)),
+            ("vertical ruler", (275.0, 62.0, 286.0, 119.0)),
+            ("horizontal ruler", (228.0, 131.5, 284.0, 144.0)),
+        )
+        for rname, rbox in horiz_p1_reserved:
+            if _rects_overlap(base_check_bbox, rbox):
+                errors.append(f"Base net overlaps {rname} on page 1.")
+        for sp in p1_springs:
+            sbox = _spring_bbox(sp)
+            for rname, rbox in horiz_p1_reserved:
+                if _rects_overlap(sbox, rbox):
+                    errors.append(f"Spring {sp.name} overlaps {rname} on page 1.")
+        horiz_p2_reserved = (
+            ("vertical ruler", (275.0, 22.0, 286.0, 79.0)),
+            ("horizontal ruler", (12.0, 181.5, 68.0, 194.0)),
+            ("assembly notes", (80.0, 181.5, 284.0, 194.0)),
+        )
+        for i, (kx0, ky0, kx1, ky1) in enumerate(kc_bboxes):
+            ekbox = (kx0 - check_bleed, ky0 - check_bleed, kx1 + check_bleed, ky1 + check_bleed)
+            for rname, rbox in horiz_p2_reserved:
+                if _rects_overlap(ekbox, rbox):
+                    errors.append(f"Keycap #{i + 1} overlaps {rname} on page 2.")
+        for sp in p2_springs:
+            sbox = _spring_bbox(sp)
+            for rname, rbox in horiz_p2_reserved:
+                if _rects_overlap(sbox, rbox):
+                    errors.append(f"Spring {sp.name} overlaps {rname} on page 2.")
+    else:
+        two_page_p1_reserved = (
+            ("legend", (14.0, 162.5, 140.0, 190.0)),
+            ("horizontal ruler", (158.0, 169.5, 218.0, 182.0)),
+            ("vertical ruler", (275.0, 55.0, 286.0, 113.0)),
+        )
+        for rname, rbox in two_page_p1_reserved:
+            if _rects_overlap(placed_base_bbox, rbox):
+                errors.append(f"Base net overlaps {rname} on page 1.")
+        for sp in p1_springs:
+            sbox = _spring_bbox(sp)
+            for rname, rbox in two_page_p1_reserved:
+                if _rects_overlap(sbox, rbox):
+                    errors.append(f"Spring {sp.name} overlaps {rname} on page 1.")
+        two_page_p2_reserved = (
+            ("assembly notes", (16.0, 173.0, 108.0, 200.0)),
+            ("horizontal ruler", (110.0, 177.0, 168.0, 190.0)),
+            ("vertical ruler", (278.5, 55.0, 289.5, 113.0)),
+        )
+        for i, (kx0, ky0, kx1, ky1) in enumerate(kc_bboxes):
+            ekbox = (kx0 - check_bleed, ky0 - check_bleed, kx1 + check_bleed, ky1 + check_bleed)
+            for rname, rbox in two_page_p2_reserved:
+                if _rects_overlap(ekbox, rbox):
+                    errors.append(f"Keycap #{i + 1} overlaps {rname} on page 2.")
+        for sp in p2_springs:
+            sbox = _spring_bbox(sp)
+            for rname, rbox in two_page_p2_reserved:
+                if _rects_overlap(sbox, rbox):
+                    errors.append(f"Spring {sp.name} overlaps {rname} on page 2.")
 
     return ValidationReport(errors=errors, warnings=warnings)

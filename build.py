@@ -19,6 +19,9 @@ from paperart.render import build_print_html, render_pdf, render_png
 from paperart.spec import ClickerSpec, load_spec
 from paperart.validate import validate_layout
 
+DEFAULT_SPEC_PATH = ROOT / "specs" / "clicker_1x4.json"
+LARGE_SPEC_PATH = ROOT / "specs" / "clicker_1x4_large.json"
+
 _GENERATED_PAGE_RE = re.compile(r"^page\d+(_\d+dpi)?\.(svg|png)$")
 
 
@@ -32,7 +35,17 @@ def parse_args() -> argparse.Namespace:
     ap.add_argument(
         "--list", action="store_true", help="List all available skins, presets, and local bundle variants."
     )
-    ap.add_argument("--spec", default="specs/clicker_1x4.json", help="Path to JSON dimension spec.")
+    spec_group = ap.add_mutually_exclusive_group()
+    spec_group.add_argument(
+        "--spec",
+        default=None,
+        help="Path to JSON dimension spec (defaults to specs/clicker_1x4.json).",
+    )
+    spec_group.add_argument(
+        "--large",
+        action="store_true",
+        help="Use the 2-page large spec (26mm keycap, specs/clicker_1x4_large.json).",
+    )
     ap.add_argument("--design", default=None, help="Design ID or path (alias for positional target).")
     ap.add_argument("--out", default=None, help="Output directory (single target only; defaults to dist/<slug>).")
     ap.add_argument("--pdf", action="store_true", help="Export A4 landscape PDF via Edge.")
@@ -123,6 +136,21 @@ def _write_and_export(
         print(f"  PRINT    : {out}")
 
 
+def _resolve_spec_path(args: argparse.Namespace) -> Path:
+    if args.large:
+        return LARGE_SPEC_PATH
+    if args.spec is not None:
+        return Path(args.spec)
+    return DEFAULT_SPEC_PATH
+
+
+def _resolve_output_slug(raw_slug: str, spec_path: Path) -> str:
+    slug = validate_safe_name(raw_slug, "output directory name")
+    if spec_path.resolve() == LARGE_SPEC_PATH.resolve():
+        return f"{slug}_large"
+    return slug
+
+
 def main() -> int:
     args = parse_args()
     if args.list:
@@ -142,10 +170,11 @@ def main() -> int:
     # Preflight every target before writing files or sending any print job.
     prepared: list[tuple[ClickerSpec, DesignSkin, str, str, SheetBundle]] = []
     seen_slugs: dict[str, str] = {}
-    spec = load_spec(args.spec)
+    spec_path = _resolve_spec_path(args)
+    spec = load_spec(spec_path)
     for target in targets:
         skin = load_design(target)
-        slug = validate_safe_name(getattr(skin, "output_slug", skin.name), "output directory name")
+        slug = _resolve_output_slug(getattr(skin, "output_slug", skin.name), spec_path)
         if slug in seen_slugs:
             print(
                 f"[ERROR] Output slug collision '{slug}' between '{seen_slugs[slug]}' and '{target}'.", file=sys.stderr

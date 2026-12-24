@@ -72,6 +72,22 @@ class PaperArtTests(unittest.TestCase):
             base_bbox=self.sheets.base_bbox,
         )
         self.assertTrue(report.ok, msg="\n".join(report.errors))
+        # Verify SVG transform of base-placed matches the bbox passed to validate_layout.
+        assert self.sheets.base_bbox is not None
+        ns_svg = {"svg": "http://www.w3.org/2000/svg"}
+        p1_root = ET.fromstring(self.sheets.pages_svg[0])
+        base_placed = p1_root.find(".//svg:g[@id='base-placed']", ns_svg)
+        assert base_placed is not None
+        tf = base_placed.attrib["transform"]
+        pts = [_apply_transform(tf, px, py) for px, py in self.sheets.base_net.outer_contour]
+        actual_bbox = (
+            min(p[0] for p in pts),
+            min(p[1] for p in pts),
+            max(p[0] for p in pts),
+            max(p[1] for p in pts),
+        )
+        for got, exp in zip(actual_bbox, self.sheets.base_bbox):
+            self.assertAlmostEqual(got, exp, places=4)
 
     def test_all_12_base_edges_sealed_and_fold_in_3d(self) -> None:
         bn = self.sheets.base_net
@@ -226,7 +242,7 @@ class PaperArtTests(unittest.TestCase):
         custom = build_sheets(self.spec, DummyColorSkin())
         for svg_text in custom.pages_svg:
             ET.fromstring(svg_text)
-        # Hidden assembly labels (base tabs A/B and spring ends) stay even with show_guides_on_art=False,
+        # Hidden assembly labels (base tabs A/B) stay even with show_guides_on_art=False,
         # while visible guide labels ("구멍 ", "스프링 ", "키캡 ") are suppressed.
         ns_svg = {"svg": "http://www.w3.org/2000/svg"}
         all_art_texts: list[str] = []
@@ -346,11 +362,13 @@ class PaperArtTests(unittest.TestCase):
                     msg=f"keycap-{kc.index + 1} side={p.side}",
                 )
 
-    def test_default_1u_single_page_and_large_two_pages(self) -> None:
+    def test_default_compact_single_page_and_large_two_pages(self) -> None:
         self.assertEqual(len(self.sheets.pages_svg), 1)
         large = load_spec(ROOT / "specs" / "clicker_1x4_large.json")
         large_sheets = build_sheets(large, self.skin)
         self.assertEqual(len(large_sheets.pages_svg), 2)
+        self.assertEqual(large.spring.cells, 14)
+        self.assertTrue(all(sp.horizontal for sp in large_sheets.p1_springs + large_sheets.p2_springs))
         rep = validate_layout(
             large,
             large_sheets.base_net,
@@ -483,7 +501,127 @@ class PaperArtTests(unittest.TestCase):
             base_bbox=self.sheets.base_bbox,
         )
         self.assertFalse(huge_rep_on_compact.ok)
+        huge_rep_on_two_page = validate_layout(
+            self.spec,
+            huge_sheets.base_net,
+            huge_sheets.keycaps,
+            huge_sheets.p1_springs,
+            huge_sheets.p2_springs,
+            bleed=huge_sheets.bleed_mm,
+            base_bbox=huge_sheets.base_bbox,
+        )
+        self.assertFalse(huge_rep_on_two_page.ok)
         self.assertEqual(len(huge_sheets.pages_svg), 2)
+
+    def test_two_page_float_spring_abut_and_reserved_checks(self) -> None:
+        data = json.loads((ROOT / "specs" / "clicker_1x4_large.json").read_text(encoding="utf-8"))
+        data["spring"]["width_mm"] = 17.4
+        data["spring"]["cells"] = 10
+        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False, encoding="utf-8") as f:
+            json.dump(data, f)
+            tmp_path = Path(f.name)
+        try:
+            custom = load_spec(tmp_path)
+            sheets = build_sheets(custom, self.skin)
+            rep = validate_layout(
+                custom,
+                sheets.base_net,
+                sheets.keycaps,
+                sheets.p1_springs,
+                sheets.p2_springs,
+                bleed=sheets.bleed_mm,
+                base_bbox=sheets.base_bbox,
+            )
+            self.assertTrue(rep.ok, msg="\n".join(rep.errors))
+        finally:
+            tmp_path.unlink(missing_ok=True)
+
+        bad_data = json.loads((ROOT / "specs" / "clicker_1x4_large.json").read_text(encoding="utf-8"))
+        bad_data["spring"]["cells"] = 11
+        bad_data["base"]["margin_top_mm"] = 13.0
+        bad_data["base"]["margin_bottom_mm"] = 13.0
+        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False, encoding="utf-8") as f:
+            json.dump(bad_data, f)
+            tmp_bad = Path(f.name)
+        try:
+            bad = load_spec(tmp_bad)
+            bad_sheets = build_sheets(bad, self.skin)
+            bad_rep = validate_layout(
+                bad,
+                bad_sheets.base_net,
+                bad_sheets.keycaps,
+                bad_sheets.p1_springs,
+                bad_sheets.p2_springs,
+                bleed=bad_sheets.bleed_mm,
+                base_bbox=bad_sheets.base_bbox,
+            )
+            self.assertFalse(bad_rep.ok)
+            self.assertTrue(any("legend" in e for e in bad_rep.errors), msg=bad_rep.errors)
+        finally:
+            tmp_bad.unlink(missing_ok=True)
+
+        # Horizontal 2-page (16x224mm 14-cell) uses zero-gap keycap row + shared cuts,
+        # accepts bleed=1.0, and rejects bleed=8.0 hitting springs/reserved areas.
+        from paperart.validate import check_tabs_disjoint
+
+        large = load_spec(ROOT / "specs" / "clicker_1x4_large.json")
+        large_sheets = build_sheets(large, self.skin)
+        span = large.keycap.net_span_mm
+        for i in range(len(large_sheets.keycaps) - 1):
+            self.assertAlmostEqual(large_sheets.keycaps[i].x0 + span, large_sheets.keycaps[i + 1].x0, places=4)
+        tab_errors: list[str] = []
+        check_tabs_disjoint("keycap-row", [t for kc in large_sheets.keycaps for t in kc.tabs], tab_errors)
+        self.assertEqual(tab_errors, [])
+        ns_svg = {"svg": "http://www.w3.org/2000/svg"}
+        p2_root = ET.fromstring(large_sheets.pages_svg[1])
+        cuts_group = p2_root.find(".//svg:g[@id='keycaps-cuts']", ns_svg)
+        assert cuts_group is not None
+        kc_classes = [el.attrib.get("class") for el in cuts_group]
+        self.assertEqual(kc_classes, sorted(kc_classes, key=lambda c: 0 if c == "cut-halo" else 1))
+        self.assertEqual(
+            len([p for p in cuts_group.findall("./svg:path", ns_svg) if p.attrib.get("class") == "cut"]), 1
+        )
+        self.assertEqual(
+            len([l for l in cuts_group.findall("./svg:line", ns_svg) if l.attrib.get("class") == "cut"]),
+            len(large_sheets.keycaps) - 1,
+        )
+        ok_b1 = validate_layout(
+            large,
+            large_sheets.base_net,
+            large_sheets.keycaps,
+            large_sheets.p1_springs,
+            large_sheets.p2_springs,
+            bleed=1.0,
+            base_bbox=large_sheets.base_bbox,
+        )
+        self.assertTrue(ok_b1.ok, msg=ok_b1.errors)
+        ok_b2 = validate_layout(
+            large,
+            large_sheets.base_net,
+            large_sheets.keycaps,
+            large_sheets.p1_springs,
+            large_sheets.p2_springs,
+            bleed=2.0,
+            base_bbox=large_sheets.base_bbox,
+        )
+        self.assertTrue(ok_b2.ok, msg=ok_b2.errors)
+        bad_b25 = validate_layout(
+            large,
+            large_sheets.base_net,
+            large_sheets.keycaps,
+            large_sheets.p1_springs,
+            large_sheets.p2_springs,
+            bleed=2.5,
+            base_bbox=large_sheets.base_bbox,
+        )
+        self.assertFalse(bad_b25.ok)
+        self.assertTrue(any("base net" in e for e in bad_b25.errors), msg=bad_b25.errors)
+        # poc_blank large must not print the "베이스:" caption across the horizontal spring strip.
+        p1_root = ET.fromstring(large_sheets.pages_svg[0])
+        base_group = p1_root.find(".//svg:g[@id='base-net']", ns_svg)
+        assert base_group is not None
+        base_texts = [el.text for el in base_group.findall(".//svg:text", ns_svg) if el.text]
+        self.assertFalse(any("베이스:" in t for t in base_texts), msg=base_texts)
 
     def test_single_page_falls_back_to_two_pages_when_gap_grows(self) -> None:
         data = json.loads((ROOT / "specs" / "clicker_1x4.json").read_text(encoding="utf-8"))
@@ -507,6 +645,43 @@ class PaperArtTests(unittest.TestCase):
             self.assertTrue(rep.ok, msg="\n".join(rep.errors))
         finally:
             tmp_path.unlink(missing_ok=True)
+
+    def test_cli_large_option_and_spec_mutex(self) -> None:
+        import subprocess
+
+        with tempfile.TemporaryDirectory() as td:
+            res = subprocess.run(
+                [sys.executable, str(ROOT / "build.py"), "example_classic", "--large", "--out", td],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            self.assertIn("-> example_classic_large (clicker_1x4_large, 2 page(s))", res.stdout)
+            out_dir = Path(td)
+            self.assertTrue((out_dir / "page1.svg").is_file())
+            self.assertTrue((out_dir / "page2.svg").is_file())
+            self.assertTrue((out_dir / "example_classic_large_a4.html").is_file())
+
+        with tempfile.TemporaryDirectory() as td_conflict:
+            conflict = subprocess.run(
+                [
+                    sys.executable,
+                    str(ROOT / "build.py"),
+                    "example_classic",
+                    "--large",
+                    "--spec",
+                    "specs/clicker_1x4.json",
+                    "--out",
+                    td_conflict,
+                ],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+        self.assertEqual(conflict.returncode, 2)
+        self.assertIn("not allowed with argument", conflict.stderr)
 
     def test_local_dirs_never_tracked_in_git(self) -> None:
         import subprocess

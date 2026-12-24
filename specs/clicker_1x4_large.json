@@ -1,10 +1,10 @@
 {
   "name": "clicker_1x4_large",
-  "description": "1x4 oversized toy paper keycap clicker (A4 landscape 2-page layout, 26mm keycap)",
+  "description": "1x4 oversized toy paper keycap clicker (A4 landscape 2-page layout, 26mm keycap, 16x224mm 14-cell springs)",
   "page": {
     "width_mm": 297.0,
     "height_mm": 210.0,
-    "safe_margin_mm": 10.0
+    "safe_margin_mm": 8.0
   },
   "paper": {
     "gsm": 80,
@@ -32,7 +32,7 @@
   },
   "spring": {
     "width_mm": 16.0,
-    "cells": 11,
+    "cells": 14,
     "target_rest_min_mm": 28.0,
     "target_rest_max_mm": 32.0
   },

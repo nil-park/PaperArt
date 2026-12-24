@@ -4,8 +4,8 @@
 
 ## 주요 기능
 
-- 기본 콤팩트 규격(`16×16×13.5mm`, `13×182mm` 14칸 스프링, A4 1장)과 대형 규격(`26×26×22mm`, A4 2장)을 지원하고, 실제 배치 검증 결과에 따라 1장 또는 2장으로 자동 조판한다.
-- 베이스 모서리 12개 완봉, 키캡 바람개비 탭, 수직 결 통일 스프링을 포함하고, 키캡 4개와 스프링 띠 8개는 간격 `0` 공유 칼선으로 배치해 가위질을 줄인다.
+- 기본 콤팩트 규격(`16×16×13.5mm`, `13×182mm` 14칸 스프링, A4 1장)과 대형 규격(`26×26×22mm`, `16×224mm` 14칸 스프링, A4 2장)을 지원하고, 실제 배치 검증 결과에 따라 1장 또는 2장으로 자동 조판한다.
+- 베이스 모서리 12개 완봉, 키캡 바람개비 탭, 결을 통일한 스프링(콤팩트 수직·대형 가로)을 포함하고, 키캡 4개와 스프링 띠 8개는 간격 `0` 공유 칼선으로 배치해 가위질을 줄인다.
 - 자기 교차, 탭 겹침, 구멍 유격, 부품 무겹침, 스프링 압축 두께, A4 여백을 자동으로 검증한다.
 - Edge headless 기반 PDF·PNG 변환과 `Samsung SL-C510W` 1:1 직인쇄(A4 세로 고정, 소프트웨어 90° 회전, 하드 마진 보정)를 지원한다.
 
@@ -15,7 +15,7 @@
 # 사용 가능한 스킨, 프리셋, 로컬 번들 변형 목록
 python build.py --list
 
-# 기본 PoC 도안 생성 (1u, A4 1장)
+# 기본 PoC 도안 생성 (16mm 콤팩트, A4 1장)
 python build.py poc_blank --pdf --png
 
 # 공개 예시 프리셋 생성
@@ -27,8 +27,12 @@ python build.py <bundle>/<variant> --print
 # 여러 대상을 한 번에 PDF/PNG 생성
 python build.py <bundle>/orange <bundle>/teal --pdf --png
 
-# 대형(26mm, A4 2장) 스펙으로 생성
-python build.py --spec specs/clicker_1x4_large.json example_classic --pdf --png
+# 대형(26mm, A4 2장) 옵션으로 생성 (dist/<대상>_large에 별도 저장)
+python build.py example_classic --large --pdf --png
+python build.py <bundle>/orange --large --print
+
+# 사용자 지정 스펙 JSON으로 생성
+python build.py --spec path/to/spec.json example_classic --pdf --png
 ```
 
 개발 환경(`uv`, Node.js/`npx`, Git Bash `make` 필요)에서는 Git Bash에서 포매팅과 검사를 실행한다.
