@@ -5,35 +5,23 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from ..assets import Side
+from ..net import PanelPlacement, Segment, TabPoly, wall_transform
 from ..svg import Point, fmt
 from .designs.base import HoleRect
 from .spec import ClickerSpec
 
-Segment = tuple[Point, Point]
-
-
-@dataclass(frozen=True)
-class TabPoly:
-    code: str  # e.g. "A1", "B1", "NW"
-    kind: str  # "corner" | "bottom" | "keycap_corner"
-    points: tuple[Point, ...]
-    label_pos: Point
-    label: str
-
-
-@dataclass(frozen=True)
-class PanelPlacement:
-    part: str  # "keycap_top" | "keycap_wall" | "base_top" | "base_wall" | "base_bottom"
-    index: int | None
-    side: Side | None
-    width: float
-    height: float
-    transform: str
-    # Local clip box (negative values expand outward for bleed on cut edges only)
-    clip_x: float
-    clip_y: float
-    clip_w: float
-    clip_h: float
+__all__ = [
+    "BaseNet",
+    "KeycapNet",
+    "PanelPlacement",
+    "Segment",
+    "SpringStripNet",
+    "TabPoly",
+    "build_base_net",
+    "build_keycap_net",
+    "build_spring_strip",
+    "wall_transform",
+]
 
 
 @dataclass(frozen=True)
@@ -76,31 +64,6 @@ class SpringStripNet:
     cells: int
     horizontal: bool
     fold_segments: tuple[Segment, ...]
-
-
-def wall_transform(
-    top_x: float,
-    top_y: float,
-    top_w: float,
-    top_h: float,
-    side: Side,
-) -> tuple[str, float]:
-    """Return (SVG transform, upright local width) for a wall panel.
-
-    In the transformed local coordinate frame:
-      - x runs left-to-right when viewing the folded wall from outside (top face up)
-      - y=0 lies on the hinge touching the top face
-      - y=wall_height lies on the bottom outer edge
-    """
-    if side == "N":
-        return f"translate({fmt(top_x + top_w)} {fmt(top_y)}) rotate(180)", top_w
-    if side == "S":
-        return f"translate({fmt(top_x)} {fmt(top_y + top_h)})", top_w
-    if side == "E":
-        return f"translate({fmt(top_x + top_w)} {fmt(top_y + top_h)}) rotate(-90)", top_h
-    if side == "W":
-        return f"translate({fmt(top_x)} {fmt(top_y)}) rotate(90)", top_h
-    raise ValueError(f"Unknown side: {side}")
 
 
 def build_base_net(spec: ClickerSpec, x0: float, y0: float, bleed: float = 0.0) -> BaseNet:

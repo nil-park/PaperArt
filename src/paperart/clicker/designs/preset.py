@@ -3,30 +3,12 @@
 from __future__ import annotations
 
 import json
-import re
 from pathlib import Path
 from typing import Any, cast
 
 from ...assets import render_fill
-from .base import BaseSkin, BaseTopCtx, PanelCtx, SpringCtx, ThemeStyle
-
-_SAFE_NAME_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_-]*$")
-
-
-def validate_safe_name(name: str, label: str = "preset name") -> str:
-    if not _SAFE_NAME_RE.match(name):
-        raise ValueError(f"Invalid {label} '{name}': use only ASCII letters, digits, '_' and '-'.")
-    return name
-
-
-def _merge_dicts(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:
-    out = dict(base)
-    for k, v in override.items():
-        if isinstance(v, dict) and isinstance(out.get(k), dict):
-            out[k] = _merge_dicts(out[k], cast(dict[str, Any], v))
-        else:
-            out[k] = v
-    return out
+from ...presets import ThemeStyle, merge_dicts, validate_safe_name
+from .base import BaseSkin, BaseTopCtx, PanelCtx, SpringCtx
 
 
 class PresetSkin(BaseSkin):
@@ -104,7 +86,7 @@ def load_bundle_variant(manifest_path: str | Path, variant_name: str) -> PresetS
     validate_safe_name(variant_name, "variant name")
     variants = cast(dict[str, Any], variants_raw)
     defaults = manifest.get("defaults", {})
-    merged = _merge_dicts(defaults, cast(dict[str, Any], variants[variant_name]))
+    merged = merge_dicts(defaults, cast(dict[str, Any], variants[variant_name]))
     merged.setdefault("name", f"{bundle_name}_{variant_name}")
     merged["name"] = validate_safe_name(str(merged["name"]), "variant preset name")
     return PresetSkin(merged, source_dir=mp.parent, output_slug=f"{bundle_name}_{variant_name}")

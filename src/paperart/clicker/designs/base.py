@@ -12,18 +12,9 @@ from pathlib import Path
 from typing import Literal, Protocol
 
 from ...assets import Side, embed_image_rect, image_data_uri
+from ...presets import ThemeStyle
 
-
-@dataclass(frozen=True)
-class ThemeStyle:
-    cut_color: str = "#111111"
-    fold_color: str = "#444444"
-    guide_color: str = "#888888"
-    hatch_color: str = "#c8c8c8"
-    text_color: str = "#222222"
-    muted_text_color: str = "#666666"
-    show_guides_on_art: bool = True
-    bleed_mm: float | None = None
+__all__ = ["BaseSkin", "BaseTopCtx", "DesignSkin", "HoleRect", "PanelCtx", "SpringCtx", "ThemeStyle"]
 
 
 @dataclass(frozen=True)

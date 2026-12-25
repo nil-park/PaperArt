@@ -3,10 +3,9 @@
 from __future__ import annotations
 
 import importlib.util
-import json
 from pathlib import Path
-from typing import Any, cast
 
+from ...presets import discover_preset_entries
 from .base import DesignSkin
 from .poc_blank import PocBlankSkin
 from .preset import load_bundle_variant, load_preset_json
@@ -21,34 +20,7 @@ LOCAL_PRESETS_DIR = REPO_ROOT / "presets" / "local" / "clicker"
 
 
 def _discover_entries() -> dict[str, tuple[str, Path, str | None]]:
-    """Return mapping: design_id -> (kind, path, variant_name)."""
-    entries: dict[str, tuple[str, Path, str | None]] = {name: ("builtin", Path(), None) for name in _BUILTINS}
-    slugs: dict[str, str] = {name: name for name in _BUILTINS}
-
-    def register(key: str, slug: str, item: tuple[str, Path, str | None]) -> None:
-        if key in entries:
-            raise ValueError(f"Duplicate design name '{key}' (conflict between {entries[key][1]} and {item[1]}).")
-        if slug in slugs:
-            raise ValueError(f"Output directory slug collision '{slug}' between '{slugs[slug]}' and '{key}'.")
-        entries[key] = item
-        slugs[slug] = key
-
-    for directory in (PRESETS_DIR, LOCAL_PRESETS_DIR):
-        if not directory.is_dir():
-            continue
-        # Standalone presets: <dir>/<name>.json
-        for p in sorted(directory.glob("*.json")):
-            register(p.stem, p.stem, ("preset", p, None))
-        # Icon bundles: <dir>/<bundle>/manifest.json -> exposed as "<bundle>/<variant>"
-        for mp in sorted(directory.glob("*/manifest.json")):
-            bundle_id = mp.parent.name
-            manifest = json.loads(mp.read_text(encoding="utf-8"))
-            variants_raw: Any = manifest.get("variants", {})
-            if isinstance(variants_raw, dict):
-                variants = cast(dict[str, Any], variants_raw)
-                for vname in sorted(variants):
-                    register(f"{bundle_id}/{vname}", f"{bundle_id}_{vname}", ("bundle", mp, vname))
-    return entries
+    return discover_preset_entries(_BUILTINS, PRESETS_DIR, LOCAL_PRESETS_DIR)
 
 
 def list_designs() -> list[str]:

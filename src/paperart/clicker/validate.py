@@ -2,116 +2,22 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
-from dataclasses import dataclass
-
-from ..svg import Point
-from .geometry import BaseNet, KeycapNet, SpringStripNet, TabPoly
+from ..net import (
+    ValidationReport,
+    check_bbox_in_page,
+    check_tabs_disjoint,
+)
+from ..net import bbox as _bbox
+from ..net import check_outer_simple as _check_outer_simple
+from ..net import rects_overlap as _rects_overlap
+from .geometry import BaseNet, KeycapNet, SpringStripNet
 from .spec import ClickerSpec
 
 
-@dataclass(frozen=True)
-class ValidationReport:
-    errors: list[str]
-    warnings: list[str]
-
-    @property
-    def ok(self) -> bool:
-        return not self.errors
-
-
-def _bbox(points: tuple[Point, ...] | list[Point]) -> tuple[float, float, float, float]:
-    xs = [p[0] for p in points]
-    ys = [p[1] for p in points]
-    return min(xs), min(ys), max(xs), max(ys)
-
-
-def _orient(a: Point, b: Point, c: Point) -> float:
-    return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
-
-
-def _on_segment(a: Point, b: Point, p: Point, eps: float = 1e-6) -> bool:
-    return (
-        min(a[0], b[0]) - eps <= p[0] <= max(a[0], b[0]) + eps
-        and min(a[1], b[1]) - eps <= p[1] <= max(a[1], b[1]) + eps
-    )
-
-
-def _proper_intersect(a1: Point, a2: Point, b1: Point, b2: Point, eps: float = 1e-6) -> bool:
-    """Return True if two segments strictly cross each other (not touching at shared vertex)."""
-    o1 = _orient(a1, a2, b1)
-    o2 = _orient(a1, a2, b2)
-    o3 = _orient(b1, b2, a1)
-    o4 = _orient(b1, b2, a2)
-    return (o1 * o2 < -eps) and (o3 * o4 < -eps)
-
-
-def _point_in_poly_strict(pt: Point, poly: tuple[Point, ...], eps: float = 1e-6) -> bool:
-    """Ray-casting check excluding boundary points."""
-    x, y = pt
-    # Exclude vertices/edges
-    n = len(poly)
-    for i in range(n):
-        a = poly[i]
-        b = poly[(i + 1) % n]
-        if abs(_orient(a, b, pt)) < eps and _on_segment(a, b, pt, eps):
-            return False
-    inside = False
-    for i in range(n):
-        x1, y1 = poly[i]
-        x2, y2 = poly[(i + 1) % n]
-        if (y1 > y) != (y2 > y):
-            x_int = x1 + (y - y1) * (x2 - x1) / (y2 - y1)
-            if x < x_int:
-                inside = not inside
-    return inside
-
-
-def _centroid(poly: tuple[Point, ...]) -> Point:
-    return (
-        sum(p[0] for p in poly) / len(poly),
-        sum(p[1] for p in poly) / len(poly),
-    )
-
-
-def _check_outer_simple(name: str, outer: tuple[Point, ...], errors: list[str]) -> None:
-    """Verify an outer cut contour has no self-intersections."""
-    n = len(outer)
-    for i in range(n):
-        a1, a2 = outer[i], outer[(i + 1) % n]
-        for j in range(i + 2, n):
-            if i == 0 and j == n - 1:
-                continue
-            b1, b2 = outer[j], outer[(j + 1) % n]
-            if _proper_intersect(a1, a2, b1, b2):
-                errors.append(f"{name}: outer contour self-intersects between edges {i} and {j}")
-
-
-def check_tabs_disjoint(name: str, tabs: Sequence[TabPoly], errors: list[str]) -> None:
-    for i in range(len(tabs)):
-        for j in range(i + 1, len(tabs)):
-            pa, pb = tabs[i].points, tabs[j].points
-            for k in range(len(pa)):
-                for m in range(len(pb)):
-                    if _proper_intersect(pa[k], pa[(k + 1) % len(pa)], pb[m], pb[(m + 1) % len(pb)]):
-                        errors.append(f"{name}: tabs {tabs[i].code} and {tabs[j].code} intersect")
-            if _point_in_poly_strict(_centroid(pa), pb) or _point_in_poly_strict(_centroid(pb), pa):
-                errors.append(f"{name}: tabs {tabs[i].code} and {tabs[j].code} overlap")
-
-
 def _check_bbox_in_page(
-    name: str, bbox: tuple[float, float, float, float], spec: ClickerSpec, errors: list[str]
+    name: str, box: tuple[float, float, float, float], spec: ClickerSpec, errors: list[str]
 ) -> None:
-    min_x, min_y, max_x, max_y = bbox
-    m = spec.page.safe_margin_mm
-    if min_x < m - 1e-6:
-        errors.append(f"{name}: left edge {min_x:.2f} mm violates safe margin {m:.2f} mm")
-    if min_y < m - 1e-6:
-        errors.append(f"{name}: top edge {min_y:.2f} mm violates safe margin {m:.2f} mm")
-    if max_x > spec.page.width_mm - m + 1e-6:
-        errors.append(f"{name}: right edge {max_x:.2f} mm exceeds {spec.page.width_mm - m:.2f} mm")
-    if max_y > spec.page.height_mm - m + 1e-6:
-        errors.append(f"{name}: bottom edge {max_y:.2f} mm exceeds {spec.page.height_mm - m:.2f} mm")
+    check_bbox_in_page(name, box, spec.page, errors)
 
 
 def validate_spec(spec: ClickerSpec) -> ValidationReport:
@@ -262,11 +168,6 @@ def validate_layout(
     actual = len(p1_springs) + len(p2_springs)
     if actual != expected:
         errors.append(f"Expected {expected} spring strips (2 per keycap), got {actual}.")
-
-    def _rects_overlap(
-        a: tuple[float, float, float, float], b: tuple[float, float, float, float], eps: float = 1e-6
-    ) -> bool:
-        return a[0] < b[2] - eps and b[0] < a[2] - eps and a[1] < b[3] - eps and b[1] < a[3] - eps
 
     def _spring_bbox(sp: SpringStripNet) -> tuple[float, float, float, float]:
         sw = sp.length if sp.horizontal else sp.width
