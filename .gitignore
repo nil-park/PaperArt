@@ -4,6 +4,7 @@ dist/
 # Local-only presets and third-party/IP-sensitive assets (never committed to public repo)
 presets/local/
 assets/local/
+.refs/
 *.local.json
 *.local.py
 

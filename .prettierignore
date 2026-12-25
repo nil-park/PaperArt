@@ -2,6 +2,7 @@
 dist/
 presets/local/
 assets/local/
+.refs/
 
 # Tooling
 .venv/
