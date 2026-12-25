@@ -238,6 +238,15 @@ def test_spec_validation_rejects_degenerate_dimensions() -> None:
     bad_tray = replace(spec, housing=replace(spec.housing, tray_wall_height_mm=0.0))
     assert any("tray_wall_height" in e for e in validate_spec(bad_tray).errors)
 
+    tall_tray_front = replace(spec, housing=replace(spec.housing, tray_front_wall_height_mm=15.0))
+    assert any("exceeds pressed white key front height" in e for e in validate_spec(tall_tray_front).errors)
+
+    long_taper = replace(spec, housing=replace(spec.housing, tray_wall_taper_mm=75.0))
+    assert any("ramp rises above pressed key" in e for e in validate_spec(long_taper).errors)
+
+    tall_tray_rear = replace(spec, housing=replace(spec.housing, tray_wall_height_mm=22.0))
+    assert any("tray_wall_height" in e and "mount_height" in e for e in validate_spec(tall_tray_rear).errors)
+
     bad_hinge = replace(spec, keyboard=replace(spec.keyboard, hinge_tab_depth_mm=25.0))
     assert any("hinge_tab_depth" in e for e in validate_spec(bad_hinge).errors)
 
@@ -245,8 +254,43 @@ def test_spec_validation_rejects_degenerate_dimensions() -> None:
 def test_valley_fold_and_always_on_guides_rendered_on_color_preset() -> None:
     spec = load_spec(STANDARD_SPEC)
     sheets = build_sheets(spec, load_design("example_classic"))
-    assert 'class="valley"' in sheets.pages_svg[0]
+    assert sheets.pages_svg[0].count('class="valley"') == 7
     assert "뒤쪽 박스 부착 위치" in sheets.pages_svg[0]
     assert "앞쪽 레일 부착 위치" in sheets.pages_svg[0]
     assert "앞" in sheets.pages_svg[1]
     assert "빗금 반대 면" in sheets.pages_svg[2]
+
+
+def test_preset_paint_box_dispatches_header_box_top() -> None:
+    from paperart.piano.designs.base import PianoBoxCtx
+    from paperart.piano.designs.preset import PianoPresetSkin
+
+    skin = PianoPresetSkin(
+        {
+            "name": "test_box",
+            "boxes": {
+                "header_box": {
+                    "default": {"type": "solid", "color": "#111111"},
+                    "top": {"type": "solid", "color": "#22cc33"},
+                },
+                "rear_box": {
+                    "default": {"type": "solid", "color": "#111111"},
+                    "top": {"type": "solid", "color": "#3366cc"},
+                },
+                "front_rail": {
+                    "default": {"type": "solid", "color": "#111111"},
+                    "top": {"type": "solid", "color": "#cc6633"},
+                },
+            },
+        }
+    )
+    assert "#22cc33" in skin.paint_box(PianoBoxCtx("header_box", "header_box_top", 155.0, 18.5))
+    assert "#3366cc" in skin.paint_box(PianoBoxCtx("rear_box", "rear_box_top", 155.0, 20.0))
+    assert "#cc6633" in skin.paint_box(PianoBoxCtx("front_rail", "front_rail_top", 155.0, 10.0))
+    spec = load_spec(STANDARD_SPEC)
+    sheets = build_sheets(spec, skin)
+    # Regression guard: header_box is an open-bottom 3-band lid (no header_box_bottom panel).
+    assert all(p.part != "header_box_bottom" for p in sheets.header_box.panels)
+    assert len(sheets.header_box.tabs) == 6
+    # Regression guard: build_sheets must emit header_box_top so preset top artwork is actually painted.
+    assert "#22cc33" in sheets.pages_svg[2]

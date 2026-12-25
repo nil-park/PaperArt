@@ -99,6 +99,8 @@ class HousingSpec:
     front_rail_depth_mm: float
     front_rail_height_mm: float
     tray_wall_height_mm: float
+    tray_front_wall_height_mm: float
+    tray_wall_taper_mm: float
     box_glue_tab_mm: float
     box_tab_taper_mm: float
 

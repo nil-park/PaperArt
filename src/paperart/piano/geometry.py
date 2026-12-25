@@ -151,13 +151,12 @@ def build_black_key_net(spec: PianoSpec, slot: KeySlot, x0: float, y0: float, bl
     y_fe = y_top + bl
     y_bot = y_fe + hb
 
-    rd_td = td
     outer: tuple[Point, ...] = (
         (lx, y_ht),
         (rx, y_ht),
         (rx, y_rd),
-        (rx + rd_td, y_rd + rt),
-        (rx + rd_td, y_top - rt),
+        (rx + td, y_rd + rt),
+        (rx + td, y_top - rt),
         (rx, y_top),
         (rx + rd, y_top),
         (rx + hb, y_top + c),
@@ -174,14 +173,14 @@ def build_black_key_net(spec: PianoSpec, slot: KeySlot, x0: float, y0: float, bl
         (lx - hb, y_top + c),
         (lx - rd, y_top),
         (lx, y_top),
-        (lx - rd_td, y_top - rt),
-        (lx - rd_td, y_rd + rt),
+        (lx - td, y_top - rt),
+        (lx - td, y_rd + rt),
         (lx, y_rd),
     )
 
     tabs = (
-        _end_tab_left(lx, y_rd, y_top, rd_td, rt, f"{slot.note}-RL"),
-        _end_tab_right(rx, y_rd, y_top, rd_td, rt, f"{slot.note}-RR"),
+        _end_tab_left(lx, y_rd, y_top, td, rt, f"{slot.note}-RL"),
+        _end_tab_right(rx, y_rd, y_top, td, rt, f"{slot.note}-RR"),
         _end_tab_left(lx, y_fe, y_bot, td, ft, f"{slot.note}-FL"),
         _end_tab_right(rx, y_fe, y_bot, td, ft, f"{slot.note}-FR"),
     )
@@ -620,15 +619,23 @@ def build_tray_net(spec: PianoSpec, x0: float, y0: float, bleed: float = 0.0) ->
     iw = spec.tray_inner_width_mm
     id_ = spec.tray_depth_mm
     wh = h.tray_wall_height_mm
+    wf = h.tray_front_wall_height_mm
+    wt = h.tray_wall_taper_mm
     ix = x0 + wh
     rx = ix + iw
+    y_step0 = y0 + h.rear_box_depth_mm
+    y_step1 = y_step0 + wt
     y1 = y0 + id_
 
     outer: tuple[Point, ...] = (
-        (x0, y0),
+        (ix - wh, y0),
         (rx + wh, y0),
-        (rx + wh, y1),
-        (x0, y1),
+        (rx + wh, y_step0),
+        (rx + wf, y_step1),
+        (rx + wf, y1),
+        (ix - wf, y1),
+        (ix - wf, y_step1),
+        (ix - wh, y_step0),
     )
     folds: tuple[Segment, ...] = (
         ((ix, y0), (ix, y1)),
@@ -936,7 +943,7 @@ def build_front_rail_net(spec: PianoSpec, x0: float, y0: float, bleed: float = 0
 
 
 def build_header_box_net_rotated(spec: PianoSpec, x0: float, y0: float, bleed: float = 0.0) -> BoxTubeNet:
-    """Header box rotated 90 deg CCW so its long axis sits vertically on Sheet 3."""
+    """Open-bottom 3-band header lid (back | top | front + inward glue flaps) rotated vertically on Sheet 3."""
     h = spec.housing
     width = h.box_width_mm
     height = h.header_height_mm
@@ -945,9 +952,8 @@ def build_header_box_net_rotated(spec: PianoSpec, x0: float, y0: float, bleed: f
     t = h.box_tab_taper_mm
     cap_td = min(gt, depth * 0.45)
 
-    # Rotate local (u, v) where u in [0, width + 2*depth] and v in [0, 2*height + 2*depth + gt]:
-    # map u -> y downward from y0, v -> x rightward from x0 (cross-section across X, length along Y).
-    total_v = 2 * height + 2 * depth + gt
+    # Cross-section along X: front_glue(gt) | front(h) | top(d) | back(h) | back_glue(gt).
+    total_v = 2 * gt + 2 * height + depth
 
     def pt(u: float, v: float) -> Point:
         return (x0 + total_v - v, y0 + u)
@@ -957,16 +963,17 @@ def build_header_box_net_rotated(spec: PianoSpec, x0: float, y0: float, bleed: f
 
     lu = height
     ru = lu + width
-    v_back = 0.0
-    v_top = height
+    v_bg0 = 0.0
+    v_back = gt
+    v_top = v_back + height
     v_front = v_top + depth
-    v_bot = v_front + height
-    v_glue = v_bot + depth
-    v_end = v_glue + gt
+    v_fg = v_front + height
+    v_end = v_fg + gt
 
-    # End caps attach to the top band (depth tall, height wide) so width stays total_v and height = width + 2*height.
+    # End caps attach to the top band (no outer tab on far ends so height stays width + 2*height).
     local_outer: tuple[Point, ...] = (
-        (lu, v_back),
+        (lu + t, v_bg0),
+        (ru - t, v_bg0),
         (ru, v_back),
         (ru, v_top),
         (ru + t, v_top - cap_td),
@@ -976,10 +983,10 @@ def build_header_box_net_rotated(spec: PianoSpec, x0: float, y0: float, bleed: f
         (ru + height - t, v_front + cap_td),
         (ru + t, v_front + cap_td),
         (ru, v_front),
-        (ru, v_glue),
+        (ru, v_fg),
         (ru - t, v_end),
         (lu + t, v_end),
-        (lu, v_glue),
+        (lu, v_fg),
         (lu, v_front),
         (lu - t, v_front + cap_td),
         (lu - height + t, v_front + cap_td),
@@ -988,6 +995,7 @@ def build_header_box_net_rotated(spec: PianoSpec, x0: float, y0: float, bleed: f
         (lu - height + t, v_top - cap_td),
         (lu - t, v_top - cap_td),
         (lu, v_top),
+        (lu, v_back),
     )
     outer = tuple(pt(u, v) for u, v in local_outer)
 
@@ -1018,14 +1026,15 @@ def build_header_box_net_rotated(spec: PianoSpec, x0: float, y0: float, bleed: f
             ((ru, v_front), (ru + t, v_front + cap_td), (ru + height - t, v_front + cap_td), (ru + height, v_front)),
             "",
         ),
-        make_tab("header-BG", ((lu, v_glue), (ru, v_glue), (ru - t, v_end), (lu + t, v_end)), "풀칠"),
+        make_tab("header-BG-BACK", ((lu + t, v_bg0), (ru - t, v_bg0), (ru, v_back), (lu, v_back)), "풀칠"),
+        make_tab("header-BG-FRONT", ((lu, v_fg), (ru, v_fg), (ru - t, v_end), (lu + t, v_end)), "풀칠"),
     )
 
     folds = (
+        map_seg((lu, v_back), (ru, v_back)),
         map_seg((lu, v_top), (ru, v_top)),
         map_seg((lu, v_front), (ru, v_front)),
-        map_seg((lu, v_bot), (ru, v_bot)),
-        map_seg((lu, v_glue), (ru, v_glue)),
+        map_seg((lu, v_fg), (ru, v_fg)),
         map_seg((lu, v_top), (lu, v_front)),
         map_seg((ru, v_top), (ru, v_front)),
         map_seg((lu - height, v_top), (lu, v_top)),
@@ -1042,15 +1051,14 @@ def build_header_box_net_rotated(spec: PianoSpec, x0: float, y0: float, bleed: f
     b = bleed
     panels = (
         PanelPlacement(
-            "header_back", None, "N", width, height, panel_tf(lu, v_back), -b, -b, width + 2 * b, height + b
+            "header_box_back", None, "N", width, height, panel_tf(lu, v_back), -b, 0.0, width + 2 * b, height
         ),
-        PanelPlacement("header_top", None, None, width, depth, panel_tf(lu, v_top), -b, 0.0, width + 2 * b, depth),
+        PanelPlacement("header_box_top", None, None, width, depth, panel_tf(lu, v_top), -b, 0.0, width + 2 * b, depth),
         PanelPlacement(
-            "header_front", None, "S", width, height, panel_tf(lu, v_front), -b, 0.0, width + 2 * b, height
+            "header_box_front", None, "S", width, height, panel_tf(lu, v_front), -b, 0.0, width + 2 * b, height
         ),
-        PanelPlacement("header_bottom", None, None, width, depth, panel_tf(lu, v_bot), -b, 0.0, width + 2 * b, depth),
-        PanelPlacement("header_cap", None, "W", height, depth, panel_tf(0.0, v_top), -b, 0.0, height, depth),
-        PanelPlacement("header_cap", None, "E", height, depth, panel_tf(ru, v_top), 0.0, 0.0, height + b, depth),
+        PanelPlacement("header_box_cap", None, "W", height, depth, panel_tf(0.0, v_top), -b, 0.0, height, depth),
+        PanelPlacement("header_box_cap", None, "E", height, depth, panel_tf(ru, v_top), 0.0, 0.0, height + b, depth),
     )
 
     return BoxTubeNet(

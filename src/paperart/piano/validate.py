@@ -90,12 +90,33 @@ def validate_spec(spec: PianoSpec) -> ValidationReport:
         errors.append(f"header_setback ({h.header_setback_mm:.2f} mm) must be >= 1.0 mm to clear black key rear drop.")
     if h.header_depth_mm <= 0.0:
         errors.append(f"header_depth ({h.header_depth_mm:.2f} mm) must be > 0 (reduce header_setback).")
+    elif 2.0 * h.box_glue_tab_mm >= h.header_depth_mm:
+        errors.append(
+            f"header_box inward glue flaps (2×{h.box_glue_tab_mm:g}) overlap inside header_depth ({h.header_depth_mm:g})."
+        )
     if k.hinge_tab_depth_mm > h.rear_box_depth_mm:
         errors.append(
             f"hinge_tab_depth ({k.hinge_tab_depth_mm:g}) must be <= rear_box_depth ({h.rear_box_depth_mm:g})."
         )
     if h.tray_wall_height_mm <= 0.0:
         errors.append(f"tray_wall_height ({h.tray_wall_height_mm:.2f} mm) must be > 0.")
+    elif h.tray_wall_height_mm > k.mount_height_mm:
+        errors.append(f"tray_wall_height ({h.tray_wall_height_mm:g}) exceeds mount_height ({k.mount_height_mm:g}).")
+    if h.tray_front_wall_height_mm <= 0.0 or h.tray_front_wall_height_mm > h.tray_wall_height_mm:
+        errors.append(
+            f"tray_front_wall_height ({h.tray_front_wall_height_mm:g}) must be in (0, tray_wall_height={h.tray_wall_height_mm:g}]."
+        )
+    pressed_white_front_z = k.mount_height_mm - k.travel_mm
+    if h.tray_front_wall_height_mm > pressed_white_front_z:
+        errors.append(
+            f"tray_front_wall_height ({h.tray_front_wall_height_mm:g}) exceeds pressed white key front height ({pressed_white_front_z:g})."
+        )
+    if h.tray_wall_taper_mm < 0.0 or h.rear_box_depth_mm + h.tray_wall_taper_mm > spec.tray_depth_mm:
+        errors.append(f"tray_wall_taper ({h.tray_wall_taper_mm:g}) must be >= 0 and fit within tray depth.")
+    elif h.tray_wall_taper_mm > k.white_length_mm:
+        errors.append(
+            f"tray_wall_taper ({h.tray_wall_taper_mm:g}) exceeds white_length ({k.white_length_mm:g}); ramp rises above pressed key."
+        )
 
     # 3. All 12 rear stem slots must be non-overlapping and positively spaced
     whites, blacks = compute_key_slots(spec)

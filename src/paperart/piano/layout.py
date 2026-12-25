@@ -24,7 +24,12 @@ from .geometry import (
     build_tray_net,
     build_white_key_net,
 )
-from .spec import PianoSpec, compute_key_slots
+from .spec import (
+    BLACK_SPRING_FRONT_INSET_MM,
+    WHITE_SPRING_FRONT_INSET_MM,
+    PianoSpec,
+    compute_key_slots,
+)
 
 
 @dataclass(frozen=True)
@@ -105,6 +110,24 @@ def _wall_clip_polygon(kn: KeyNet, p: PanelPlacement, spec: PianoSpec) -> tuple[
             return ((0.0, 0.0), (p.width, 0.0), (p.width, p.height), (c, p.height))
         if kn.slot.shape == "L_left" and p.side == "E":
             return ((0.0, 0.0), (p.width, 0.0), (p.width - c, p.height), (0.0, p.height))
+    return None
+
+
+def _tray_wall_clip_polygon(p: PanelPlacement, spec: PianoSpec) -> tuple[tuple[float, float], ...] | None:
+    """Return the stepped clip polygon for a tray side wall in panel-local coordinates."""
+    if p.part != "tray_wall":
+        return None
+    h = spec.housing
+    wh = h.tray_wall_height_mm
+    wf = h.tray_front_wall_height_mm
+    rd = h.rear_box_depth_mm
+    wt = h.tray_wall_taper_mm
+    if wf >= wh:
+        return None
+    if p.side == "W":
+        return ((0.0, 0.0), (p.width, 0.0), (p.width, wf), (rd + wt, wf), (rd, wh), (0.0, wh))
+    if p.side == "E":
+        return ((0.0, 0.0), (p.width, 0.0), (p.width, wh), (p.width - rd, wh), (p.width - rd - wt, wf), (0.0, wf))
     return None
 
 
@@ -279,7 +302,7 @@ def _render_box_tube(
             text(box.x0 + box.depth + box.width / 2.0, box.y0 + box.height + box.depth / 2.0, "앞쪽 레일 상면", "tiny")
         )
     elif style.show_guides_on_art and box.part == "header_box":
-        cx = box.x0 + spec.housing.box_glue_tab_mm + box.depth + box.height + box.depth / 2.0
+        cx = box.x0 + spec.housing.box_glue_tab_mm + box.height + box.depth / 2.0
         cy = box.y0 + box.height + box.width / 2.0
         tab_labels.append(text(cx, cy, "상단 헤더 상면", "tiny", transform=f"rotate(90 {fmt(cx)} {fmt(cy)})"))
     return group(tabs_bg + art + marker_items + lines + tab_labels, gid=box.part)
@@ -416,7 +439,11 @@ def build_sheets(spec: PianoSpec, skin: PianoSkin) -> PianoSheetBundle:
     for i, p in enumerate(tray.panels):
         cid = f"cp_tray_{p.part}_{p.side or 'C'}_{i}"
         clip_map[(p.part, p.index, p.side)] = cid
-        all_panels.append((cid, p))
+        tpoly = _tray_wall_clip_polygon(p, spec)
+        if tpoly is not None:
+            poly_clips.append((cid, tpoly))
+        else:
+            all_panels.append((cid, p))
     for box in (rear_box, front_rail, header_box):
         for i, p in enumerate(box.panels):
             cid = f"cp_{box.part}_{p.part}_{p.side or 'C'}_{i}"
@@ -446,13 +473,17 @@ def build_sheets(spec: PianoSpec, skin: PianoSkin) -> PianoSheetBundle:
                 text(
                     74.0,
                     195.2,
-                    "실선: 자르기 · 점선: 바깥 접기 · 일점쇄선: 안쪽 접기(트레이 측벽·검은 건반 힌지, 트레이 바깥은 흰색).",
+                    "실선: 자르기 · 점선: 산접기(인쇄면이 바깥) · 일점쇄선: 골접기(인쇄면이 안쪽, 트레이 측벽·검은 건반 힌지).",
                     "small",
                 ),
                 text(
                     74.0,
                     199.0,
-                    f"트레이 내폭 {spec.tray_inner_width_mm:g}mm · 스프링은 지그재그 접기(윗면 가이드는 핀으로 뒷면에 표시).",
+                    (
+                        f"트레이 내폭 {spec.tray_inner_width_mm:g}mm(바깥면 흰색) · 스프링 지그재그 접기(윗면 가이드는 핀으로 뒷면에 표시)."
+                        if style.show_guides_on_art
+                        else f"트레이 내폭 {spec.tray_inner_width_mm:g}mm(바깥면 흰색) · 검은 건반 스프링은 앞쪽 접는 선에서 {BLACK_SPRING_FRONT_INSET_MM:g}mm 안쪽에 부착."
+                    ),
                     "small",
                 ),
             ],
@@ -480,7 +511,11 @@ def build_sheets(spec: PianoSpec, skin: PianoSkin) -> PianoSheetBundle:
         text(
             10.0,
             198.2,
-            "실선: 자르기 · 점선: 바깥 접기 · 굵은 점선: 흰 건반 힌지(접지 않고 평평하게 부착) · 윗면 스프링/리브 가이드는 핀으로 뒷면에 표시 · 스프링 7띠는 공유 칼선(간격 0).",
+            (
+                "실선: 자르기 · 점선: 산접기(인쇄면이 바깥) · 굵은 점선: 흰 건반 힌지(접지 않고 부착) · 윗면 스프링/리브 가이드는 핀으로 뒷면에 표시 · 스프링 공유 칼선(간격 0)."
+                if style.show_guides_on_art
+                else f"실선: 자르기 · 점선: 산접기(인쇄면이 바깥) · 굵은 점선: 흰 건반 힌지(접지 않고 부착) · 스프링은 앞쪽 접는 선에서 {WHITE_SPRING_FRONT_INSET_MM:g}mm 안쪽, 리브는 힌지 선에서 {spec.keel_rib.start_y_mm:g}mm 앞쪽부터 부착."
+            ),
             "small",
         ),
     ]
@@ -496,16 +531,22 @@ def build_sheets(spec: PianoSpec, skin: PianoSkin) -> PianoSheetBundle:
         draw_ruler(201.0, 112.0, rl, vertical=True),
         group(
             [
-                text(74.0, 168.0, "1. 뒤쪽 박스를 트레이 뒤에 붙이고 각 힌지 탭의", "small"),
-                text(74.0, 171.8, "   빗금 반대 면을 마커 위에 붙입니다(힌지 선 풀칠 금지).", "small"),
+                text(74.0, 166.5, "1. 건반·리브·박스 3개 조립(끝 마개 탭은 모두 안쪽에 부착).", "small"),
+                text(74.0, 170.3, "2. 뒤쪽 박스를 트레이 뒤에 붙입니다.", "small"),
+                text(74.0, 174.1, "3. 스프링 아래쪽 끝을 트레이 가이드에 붙입니다.", "small"),
                 text(
                     74.0,
-                    175.6,
-                    f"2. 힌지 탭 빗금 면 위에 헤더를 앞 모서리에서 {h.header_setback_mm:g}mm 물려 올립니다.",
+                    177.9,
+                    "4. 힌지 탭 빗금 반대 면을 마커에(힌지 선 풀칠 금지), 스프링 위쪽을 건반 밑면에 붙입니다.",
                     "small",
                 ),
-                text(74.0, 179.4, f"3. 앞쪽 레일은 흰 건반 앞에서 {h.front_rail_gap_mm:g}mm 띄워 붙입니다.", "small"),
-                text(74.0, 183.2, "4. 양쪽 끝 마개는 위·아래 탭만 접어 안쪽에 붙입니다.", "small"),
+                text(74.0, 181.7, "5. 건반을 눌러 움직임을 확인합니다.", "small"),
+                text(
+                    74.0,
+                    185.5,
+                    f"6. 헤더 날개를 안쪽으로 산접기해 뒤쪽 박스 윗면({h.header_setback_mm:g}mm 물림)에, 앞쪽 레일은 {h.front_rail_gap_mm:g}mm 띄워 붙입니다.",
+                    "small",
+                ),
             ],
             gid="p3-notes",
         ),
