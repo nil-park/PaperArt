@@ -18,7 +18,7 @@
   },
   "base": {
     "count": 4,
-    "hole_mm": 28.5,
+    "hole_mm": 30.0,
     "hole_gap_mm": 6.0,
     "margin_left_mm": 10.0,
     "margin_right_mm": 10.0,

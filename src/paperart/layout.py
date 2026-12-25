@@ -426,7 +426,7 @@ def _build_compact_single_page(spec: ClickerSpec, skin: DesignSkin, style: Theme
     pw, ph = spec.page.width_mm, spec.page.height_mm
 
     # Rotate base net 90° CCW to maximize vertical room for wider/longer springs on 1 A4 sheet.
-    base_px, base_py = 12.0, 16.5
+    base_px, base_py = 12.0, 15.0
     base_net = build_base_net(spec, 0.0, 0.0, bleed=bleed)
     base_rot_w = spec.base.net_height_mm
     base_rot_h = spec.base.net_width_mm
@@ -479,14 +479,19 @@ def _build_compact_single_page(spec: ClickerSpec, skin: DesignSkin, style: Theme
         for i, sp in enumerate(p1_springs)
     ]
 
+    compact_legend_first = (
+        f"키캡·스프링: 공유 칼선(간격 0) · 구멍 {spec.base.hole_mm:g}mm(유격 {spec.clearance_per_side_mm:g}mm)"
+        if style.show_guides_on_art
+        else "키캡·스프링: 공유 칼선(간격 0)"
+    )
     compact_legend = group(
         [
-            text(12.0, 155.0, "키캡·스프링: 공유 칼선(간격 0)", "small"),
-            line(12.0, 159.5, 20.0, 159.5, "cut"),
-            text(22.0, 160.2, "실선: 자르기  |  점선: 바깥 접기", "small"),
-            rect(12.0, 163.0, 8.0, 2.8, "glue"),
-            rect(12.0, 163.0, 8.0, 2.8, "guide"),
-            text(22.0, 165.1, "빗금: 풀칠 면 (베이스·키캡)", "small"),
+            text(12.0, 160.2, compact_legend_first, "small"),
+            line(12.0, 164.4, 20.0, 164.4, "cut"),
+            text(22.0, 165.1, "실선: 자르기  |  점선: 바깥 접기", "small"),
+            rect(12.0, 167.8, 8.0, 2.8, "glue"),
+            rect(12.0, 167.8, 8.0, 2.8, "guide"),
+            text(22.0, 169.9, "빗금: 풀칠 면 (베이스·키캡)", "small"),
         ],
         gid="legend",
     )
@@ -501,7 +506,7 @@ def _build_compact_single_page(spec: ClickerSpec, skin: DesignSkin, style: Theme
         text(pw - 14.0, 11.2, "A4 가로 · 100% 실제 크기로 인쇄 (페이지 맞춤 해제)", "small", text_anchor="end"),
         line(14.0, 13.6, pw - 14.0, 13.6, "guide"),
         group(
-            [_render_base_svg_layer(spec, base_net, skin, style, bleed, base_clip_map)],
+            [_render_base_svg_layer(spec, base_net, skin, style, bleed, base_clip_map, show_base_caption=False)],
             transform=base_tf,
             gid="base-placed",
         ),
@@ -509,11 +514,11 @@ def _build_compact_single_page(spec: ClickerSpec, skin: DesignSkin, style: Theme
         _render_spring_group(p1_springs, skin, style, [c[0] for c in sp_clips], "springs-p1"),
         _render_keycap_column(spec, keycaps, skin, bleed, kc_clip_map, "keycaps"),
         compact_legend,
-        text(12.0, 170.0, "조립 순서:", "small", font_weight="700"),
-        text(12.0, 173.9, "1. 베이스·키캡 날개를 안쪽에 붙여 닫습니다.", "small"),
-        text(12.0, 177.8, "2. 스프링 띠 2개를 90°로 붙여 교차 접습니다.", "small"),
-        text(12.0, 181.7, "3. 구멍 중앙에 붙이고 양면테이프로 키캡 부착.", "small"),
-        _draw_ruler(14.0, 189.0, spec.print.ruler_mm, vertical=False),
+        text(12.0, 174.0, "조립 순서:", "small", font_weight="700"),
+        text(12.0, 177.6, "1. 베이스·키캡 날개를 안쪽에 붙여 닫습니다.", "small"),
+        text(12.0, 181.2, "2. 스프링 띠 2개를 90°로 붙여 교차 접습니다.", "small"),
+        text(12.0, 184.8, "3. 구멍 중앙에 붙이고 양면테이프로 키캡 부착.", "small"),
+        _draw_ruler(14.0, 192.2, spec.print.ruler_mm, vertical=False),
         _draw_ruler(278.0, 65.0, spec.print.ruler_mm, vertical=True),
     ]
     page1_svg = wrap_svg(
@@ -544,8 +549,8 @@ def _build_two_page_horizontal(spec: ClickerSpec, skin: DesignSkin, style: Theme
     all_pairs = [(key_i, pair) for key_i in range(spec.base.count) for pair in ("A", "B")]
 
     # Page 1: base net + first 3 horizontal spring strips (1A, 1B, 2A)
-    base_net = build_base_net(spec, 12.0, 15.0, bleed=bleed)
-    sx0, sy1 = 12.0, 151.0
+    base_net = build_base_net(spec, 10.0, 15.0, bleed=bleed)
+    sx0, sy1 = 10.0, 154.0
     p1_springs = [
         build_spring_strip(spec, key_i, pair, sx0, sy1 + idx * spec.spring.width_mm, horizontal=True)
         for idx, (key_i, pair) in enumerate(all_pairs[:3])
@@ -567,22 +572,22 @@ def _build_two_page_horizontal(spec: ClickerSpec, skin: DesignSkin, style: Theme
     ]
 
     legend_items = [
-        line(229.0, 20.0, 237.0, 20.0, "cut"),
-        text(239.0, 20.7, "실선: 자르기 (칼선)", "small"),
-        line(229.0, 24.4, 237.0, 24.4, "fold"),
-        text(239.0, 25.1, "점선: 바깥 접기", "small"),
-        rect(229.0, 27.6, 8.0, 2.8, "glue"),
-        rect(229.0, 27.6, 8.0, 2.8, "guide"),
-        text(239.0, 29.7, "빗금: 풀칠 면 (베이스·키캡)", "small"),
-        text(229.0, 35.0, "키캡·스프링: 공유 칼선(간격 0)", "small"),
-        text(229.0, 39.2, f"1쪽 스프링 {len(p1_springs)}장 + 2쪽 {len(all_pairs) - len(p1_springs)}장", "small"),
-        text(229.0, 43.4, f"({spec.spring.width_mm:g}×{spec.spring.length_mm:g}mm, {spec.spring.cells}칸)", "small"),
-        text(229.0, 47.6, "모든 스프링 가로 결 통일", "small"),
+        line(233.0, 20.0, 241.0, 20.0, "cut"),
+        text(243.0, 20.7, "실선: 자르기 (칼선)", "small"),
+        line(233.0, 24.4, 241.0, 24.4, "fold"),
+        text(243.0, 25.1, "점선: 바깥 접기", "small"),
+        rect(233.0, 27.6, 8.0, 2.8, "glue"),
+        rect(233.0, 27.6, 8.0, 2.8, "guide"),
+        text(243.0, 29.7, "빗금: 풀칠 면 (베이스·키캡)", "small"),
+        text(233.0, 35.0, "키캡·스프링: 공유 칼선(간격 0)", "small"),
+        text(233.0, 39.2, f"1쪽 스프링 {len(p1_springs)}장 + 2쪽 {len(all_pairs) - len(p1_springs)}장", "small"),
+        text(233.0, 43.4, f"({spec.spring.width_mm:g}×{spec.spring.length_mm:g}mm, {spec.spring.cells}칸)", "small"),
+        text(233.0, 47.6, "모든 스프링 가로 결 통일", "small"),
     ]
     if style.show_guides_on_art:
         legend_items.append(
             text(
-                229.0,
+                233.0,
                 52.8,
                 f"베이스 {spec.base.width_mm:g}×{spec.base.depth_mm:g}×{spec.base.height_mm:g} · 유격 {spec.clearance_per_side_mm:g}mm",
                 "small",
@@ -607,7 +612,7 @@ def _build_two_page_horizontal(spec: ClickerSpec, skin: DesignSkin, style: Theme
         ],
         p1_legend,
         _draw_ruler(278.0, 66.0, spec.print.ruler_mm, vertical=True),
-        _draw_ruler(230.0, 136.0, spec.print.ruler_mm, vertical=False),
+        _draw_ruler(233.5, 136.0, spec.print.ruler_mm, vertical=False),
     ]
     page1_svg = wrap_svg(
         pw,

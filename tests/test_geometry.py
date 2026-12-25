@@ -88,6 +88,23 @@ class PaperArtTests(unittest.TestCase):
         )
         for got, exp in zip(actual_bbox, self.sheets.base_bbox):
             self.assertAlmostEqual(got, exp, places=4)
+        # Compact poc_blank must not print the "베이스:" caption across the spring 1A seam.
+        base_group = p1_root.find(".//svg:g[@id='base-net']", ns_svg)
+        assert base_group is not None
+        base_texts = [el.text for el in base_group.findall(".//svg:text", ns_svg) if el.text]
+        self.assertFalse(any("베이스:" in t for t in base_texts), msg=base_texts)
+        # Compact base bleed must be checked against spring 1A (4.0 mm gap -> bleed=5.0 fails).
+        bad_b5 = validate_layout(
+            self.spec,
+            self.sheets.base_net,
+            self.sheets.keycaps,
+            self.sheets.p1_springs,
+            self.sheets.p2_springs,
+            bleed=5.0,
+            base_bbox=self.sheets.base_bbox,
+        )
+        self.assertFalse(bad_b5.ok)
+        self.assertTrue(any("base net" in e for e in bad_b5.errors), msg=bad_b5.errors)
 
     def test_all_12_base_edges_sealed_and_fold_in_3d(self) -> None:
         bn = self.sheets.base_net

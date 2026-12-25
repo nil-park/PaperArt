@@ -313,7 +313,7 @@ def validate_layout(
                 if _rects_overlap(abox, _spring_bbox(group_sp[j])):
                     errors.append(f"Springs {group_sp[i].name} and {group_sp[j].name} overlap on {page_label}.")
 
-    # Non-overlap check for base vs springs sharing page 1 (include bleed on horizontal 2-page)
+    # Non-overlap check for base vs springs sharing page 1 (include bleed on horizontal 2-page and compact 1-page)
     base_check_bbox = (
         (
             placed_base_bbox[0] - check_bleed,
@@ -321,7 +321,7 @@ def validate_layout(
             placed_base_bbox[2] + check_bleed,
             placed_base_bbox[3] + check_bleed,
         )
-        if is_horiz_two_page
+        if is_horiz_two_page or not p2_springs
         else placed_base_bbox
     )
     for sp in p1_springs:
@@ -331,9 +331,9 @@ def validate_layout(
     # When 1-page compact mode puts all keycaps on page 1 (p2_springs empty)
     if not p2_springs:
         compact_reserved = (
-            ("legend", (12.0, 152.5, 100.0, 166.5)),
-            ("assembly notes", (12.0, 167.0, 100.0, 183.0)),
-            ("horizontal ruler", (12.0, 184.0, 72.0, 198.0)),
+            ("legend", (12.0, 158.0, 100.0, 171.0)),
+            ("assembly notes", (12.0, 171.5, 100.0, 186.5)),
+            ("horizontal ruler", (12.0, 187.5, 72.0, 200.0)),
             ("vertical ruler", (273.0, 60.0, 286.0, 120.0)),
         )
         for rname, rbox in compact_reserved:
@@ -356,9 +356,9 @@ def validate_layout(
                     errors.append(f"Spring {sp.name} overlaps {rname} on page 1.")
     elif is_horiz_two_page:
         horiz_p1_reserved = (
-            ("legend", (228.0, 17.0, 286.0, 56.0)),
+            ("legend", (232.0, 17.0, 289.0, 56.0)),
             ("vertical ruler", (275.0, 62.0, 286.0, 119.0)),
-            ("horizontal ruler", (228.0, 131.5, 284.0, 144.0)),
+            ("horizontal ruler", (232.5, 131.5, 289.0, 144.0)),
         )
         for rname, rbox in horiz_p1_reserved:
             if _rects_overlap(base_check_bbox, rbox):
