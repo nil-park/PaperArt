@@ -1,0 +1,249 @@
+"""Geometric, kinematic, orientation, and layout tests for the 1-key pleated cotton clicker."""
+
+from __future__ import annotations
+
+import math
+import re
+import xml.etree.ElementTree as ET
+from dataclasses import replace
+from pathlib import Path
+
+import pytest
+
+from paperart.net import on_segment, orient
+from paperart.pleat_clicker.designs import list_designs, load_design
+from paperart.pleat_clicker.geometry import housing_floor_wall_transform
+from paperart.pleat_clicker.layout import build_sheets
+from paperart.pleat_clicker.spec import load_spec
+from paperart.pleat_clicker.validate import validate_layout, validate_spec
+
+ROOT = Path(__file__).resolve().parents[1]
+LARGE_SPEC = ROOT / "specs" / "pleat_clicker" / "large.json"
+
+_TRANSFORM_RE = re.compile(r"translate\(([-0-9.]+) ([-0-9.]+)\)(?: rotate\(([-0-9.]+)\))?")
+
+
+def _apply_svg_transform(transform: str, lx: float, ly: float) -> tuple[float, float]:
+    m = _TRANSFORM_RE.fullmatch(transform)
+    assert m is not None, f"Unexpected transform: {transform}"
+    tx, ty = float(m.group(1)), float(m.group(2))
+    deg = float(m.group(3)) if m.group(3) else 0.0
+    rad = math.radians(deg)
+    c, s = math.cos(rad), math.sin(rad)
+    return (tx + c * lx - s * ly, ty + s * lx + c * ly)
+
+
+def _edge_in_segments(
+    a: tuple[float, float], b: tuple[float, float], segs: tuple[tuple[tuple[float, float], tuple[float, float]], ...]
+) -> bool:
+    return any(
+        abs(orient(s0, s1, a)) < 1e-6
+        and abs(orient(s0, s1, b)) < 1e-6
+        and on_segment(s0, s1, a)
+        and on_segment(s0, s1, b)
+        for s0, s1 in segs
+    )
+
+
+def test_large_spec_passes_validation_cleanly() -> None:
+    spec = load_spec(LARGE_SPEC)
+    report = validate_spec(spec)
+    assert report.ok, f"Unexpected errors: {report.errors}"
+    # At rest with 10mm protrusion, lid swing clearance is ~0.76mm (press cap down to close).
+    assert len(report.warnings) == 1
+    assert "Lid swing clearance" in report.warnings[0]
+
+
+def test_pleat_kinematics_and_clearance_checks() -> None:
+    spec = load_spec(LARGE_SPEC)
+    k = spec.keycap
+    h = spec.housing
+
+    assert k.max_shoulder_height_mm == 20.0
+    assert k.knee_protrusion_mm(k.rest_shoulder_height_mm) == pytest.approx(4.3589, abs=1e-3)
+    assert k.knee_protrusion_mm(spec.pressed_shoulder_height_mm) == pytest.approx(8.6603, abs=1e-3)
+    assert k.knee_protrusion_mm(0.0) == pytest.approx(10.0)
+    assert k.knee_protrusion_mm(k.max_shoulder_height_mm) == 0.0
+
+    # Pleat taller than housing height lets shoulder climb above lid.
+    tall_pleat = replace(spec, keycap=replace(k, pleat_segment_mm=10.5))
+    assert any("2*pleat_segment" in e for e in validate_spec(tall_pleat).errors)
+
+    # Rest height >= 2*pleat_segment loses outward pre-bend bias.
+    straight_rest = replace(spec, keycap=replace(k, rest_shoulder_height_mm=20.0))
+    assert any("rest_shoulder_height" in e for e in validate_spec(straight_rest).errors)
+
+    # Pressed top below housing rim.
+    deep_travel = replace(spec, keycap=replace(k, travel_mm=11.0))
+    assert any("proud of housing" in e for e in validate_spec(deep_travel).errors)
+
+    # Tight hole clearance.
+    tight_hole = replace(spec, housing=replace(h, hole_mm=28.0))
+    assert any("Hole clearance" in e for e in validate_spec(tight_hole).errors)
+
+    # Narrow side pocket traps flattened pleat leg.
+    narrow_rim = replace(spec, housing=replace(h, rim_mm=8.0))
+    assert any("pocket width" in e for e in validate_spec(narrow_rim).errors)
+
+    # Tall protrusion clips lid while swinging shut.
+    tall_cap = replace(spec, keycap=replace(k, upper_wall_mm=16.0))
+    assert any("clips resting keycap" in e for e in validate_spec(tall_cap).errors)
+
+    # Adjacent inward floor tabs overlap when taper < depth.
+    bad_floor_tab = replace(spec, keycap=replace(k, floor_tab_taper_mm=6.0))
+    assert any("floor_tab_taper" in e for e in validate_spec(bad_floor_tab).errors)
+
+    # Corner tab taller than upper_wall interferes with slit legs.
+    tall_corner = replace(spec, keycap=replace(k, upper_corner_tab_depth_mm=13.0))
+    assert any("upper_corner_tab_depth" in e for e in validate_spec(tall_corner).errors)
+
+    # Degenerate housing tab insets.
+    bad_front_inset = replace(spec, housing=replace(h, lid_front_tab_inset_mm=25.0))
+    assert any("lid_front_tab_inset" in e for e in validate_spec(bad_front_inset).errors)
+
+
+def test_housing_floor_wall_orientations_place_hinge_at_bottom() -> None:
+    size, height = 52.0, 20.0
+    x3, y1 = 190.0, 57.0
+    x2, x4, x5 = x3 - height, x3 + size, x3 + size + height
+    y0, y2, y3 = y1 - height, y1 + size, y1 + size + height
+
+    # Every wall maps local y=height onto its bottom_floor hinge edge and local y=0 onto its outer rim.
+    tf_n, _, _ = housing_floor_wall_transform(x2, y1, size, height, "N")
+    assert _apply_svg_transform(tf_n, 0, height) == pytest.approx((x3, y2))
+    assert _apply_svg_transform(tf_n, size, 0) == pytest.approx((x2, y1))
+
+    tf_s, _, _ = housing_floor_wall_transform(x4, y1, size, height, "S")
+    assert _apply_svg_transform(tf_s, 0, height) == pytest.approx((x4, y1))
+    assert _apply_svg_transform(tf_s, size, 0) == pytest.approx((x5, y2))
+
+    tf_w, _, _ = housing_floor_wall_transform(x3, y0, size, height, "W")
+    assert _apply_svg_transform(tf_w, 0, height) == pytest.approx((x3, y1))
+    assert _apply_svg_transform(tf_w, size, 0) == pytest.approx((x4, y0))
+
+    tf_e, _, _ = housing_floor_wall_transform(x3, y2, size, height, "E")
+    assert _apply_svg_transform(tf_e, 0, height) == pytest.approx((x4, y2))
+    assert _apply_svg_transform(tf_e, size, 0) == pytest.approx((x3, y3))
+
+    # Housing top_with_hole flips over N_wall hinge so its local (0,0) lands on back-left (u=0, v=0).
+    spec = load_spec(LARGE_SPEC)
+    sheets = build_sheets(spec, load_design("poc_blank"))
+    top_panel = next(p for p in sheets.housing.panels if p.part == "housing_top")
+    assert _apply_svg_transform(top_panel.transform, 0, 0) == pytest.approx((sheets.housing.bottom_x - height, y1))
+    assert _apply_svg_transform(top_panel.transform, size, 0) == pytest.approx((sheets.housing.bottom_x - height, y2))
+
+
+def test_every_tab_inner_edge_has_fold_line() -> None:
+    spec = load_spec(LARGE_SPEC)
+    sheets = build_sheets(spec, load_design("poc_blank"))
+    owners = (
+        (
+            "keycap",
+            sheets.keycap.outer_contour,
+            sheets.keycap.tabs,
+            (*sheets.keycap.fold_segments, *sheets.keycap.valley_segments),
+        ),
+        (
+            "housing",
+            sheets.housing.outer_contour,
+            sheets.housing.tabs,
+            sheets.housing.fold_segments,
+        ),
+    )
+    for name, outer_contour, tabs, all_folds in owners:
+        outer_edges = tuple(
+            (outer_contour[i], outer_contour[(i + 1) % len(outer_contour)]) for i in range(len(outer_contour))
+        )
+        for tab in tabs:
+            inner_edges = [
+                (tab.points[i], tab.points[(i + 1) % len(tab.points)])
+                for i in range(len(tab.points))
+                if not _edge_in_segments(tab.points[i], tab.points[(i + 1) % len(tab.points)], outer_edges)
+            ]
+            assert inner_edges, f"{name}/{tab.code}: missing inner fold edge"
+            for a, b in inner_edges:
+                assert _edge_in_segments(a, b, all_folds), f"{name}/{tab.code}: missing fold line {a}->{b}"
+
+
+def test_all_pleat_clicker_designs_build_validate_and_show_key_guides() -> None:
+    spec = load_spec(LARGE_SPEC)
+    designs = list_designs()
+    assert "poc_blank" in designs
+    assert "example_classic" in designs
+
+    for name in designs:
+        skin = load_design(name)
+        sheets = build_sheets(spec, skin)
+        assert len(sheets.pages_svg) == 1
+        report = validate_layout(
+            spec,
+            sheets.keycap,
+            sheets.housing,
+            reserved=sheets.reserved,
+            bleed=sheets.bleed_mm,
+        )
+        assert report.ok, f"{name} errors: {report.errors}"
+        svg = sheets.pages_svg[0]
+        assert 'width="297mm" height="210mm"' in svg
+        # 4 shoulder valley folds + 4 pin-prick crosses (4 lines each: halo + stroke x 2 axes)
+        assert svg.count('class="valley"') == 5  # 4 shoulder folds + 1 legend sample
+        assert svg.count('class="pin-cross"') == 8
+        assert "바깥면(인쇄면)" in svg
+        assert "한 덩어리" in svg
+        assert "눌러 낮춘 채" in svg
+
+
+def test_preset_paints_pleat_upper_and_outside_housing_tabs() -> None:
+    from paperart.pleat_clicker.designs.preset import PleatPresetSkin
+
+    spec = load_spec(LARGE_SPEC)
+    skin = PleatPresetSkin(
+        {
+            "name": "color_check",
+            "style": {"show_guides_on_art": False, "bleed_mm": 1.0},
+            "keycap": {
+                "top": {"type": "solid", "color": "#112233"},
+                "wall": {"type": "solid", "color": "#44aacc"},
+            },
+            "housing": {
+                "top": {"type": "solid", "color": "#8899aa"},
+                "wall": {"type": "solid", "color": "#cc6677"},
+                "bottom": {"type": "solid", "color": "#8899aa"},
+            },
+        }
+    )
+    svg = build_sheets(spec, skin).pages_svg[0]
+    root = ET.fromstring(svg)
+    ns = {"svg": "http://www.w3.org/2000/svg"}
+    # Wall color continues onto upper pleat panels (visible through the 2mm hole gap).
+    assert svg.count('fill="#44aacc"') == 12
+    # Outside-wrapping housing tabs (7) + housing walls (4) share the wall color instead of glue hatch.
+    assert svg.count('fill="#cc6677"') == 11
+    # Regression guard: page-coordinate tab clipPaths must never share <g> with translate().
+    tab_clips = [g for g in root.findall(".//svg:g[@clip-path]", ns) if "hs-tab-clip-" in g.attrib["clip-path"]]
+    assert len(tab_clips) == 7
+    for g in tab_clips:
+        assert "transform" not in g.attrib
+        inner = g.find("svg:g[@transform]", ns)
+        assert inner is not None
+        assert inner.find(".//svg:rect[@fill='#cc6677']", ns) is not None
+    # Only the 8 keycap tabs (4 floor + 4 upper corner) remain hatched (+ 1 legend swatch).
+    assert svg.count('class="glue"') == 9
+    # Pin crosses stay rendered even with show_guides_on_art=False.
+    assert svg.count('class="pin-cross"') == 8
+
+
+def test_oversized_ruler_fails_layout_validation() -> None:
+    spec = load_spec(LARGE_SPEC)
+    bad_spec = replace(spec, print=replace(spec.print, ruler_mm=80.0))
+    sheets = build_sheets(bad_spec, load_design("poc_blank"))
+    report = validate_layout(bad_spec, sheets.keycap, sheets.housing, reserved=sheets.reserved, bleed=sheets.bleed_mm)
+    assert not report.ok
+    assert any("ruler" in e for e in report.errors)
+
+
+def test_pleat_layout_rejects_excessive_bleed() -> None:
+    spec = load_spec(LARGE_SPEC)
+    sheets = build_sheets(spec, load_design("poc_blank"))
+    report = validate_layout(spec, sheets.keycap, sheets.housing, reserved=sheets.reserved, bleed=10.0)
+    assert not report.ok

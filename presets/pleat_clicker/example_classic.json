@@ -1,0 +1,29 @@
+{
+  "name": "example_classic",
+  "title": "1-Key Pleated Clicker Classic (A)",
+  "style": {
+    "cut_color": "#222222",
+    "fold_color": "#555555",
+    "guide_color": "#888888",
+    "hatch_color": "#c0c0c0",
+    "text_color": "#222222",
+    "muted_text_color": "#555555",
+    "show_guides_on_art": false,
+    "bleed_mm": 1.0
+  },
+  "keycap": {
+    "top": {
+      "type": "circle_letter",
+      "bg_color": "#337ab7",
+      "letter_color": "#337ab7",
+      "letter": "A"
+    },
+    "wall": { "type": "solid", "color": "#4f8ec4" },
+    "pleat_lower": { "type": "solid", "color": "#dceaf5" }
+  },
+  "housing": {
+    "top": { "type": "solid", "color": "#4f6d7a" },
+    "wall": { "type": "solid", "color": "#607d8b" },
+    "bottom": { "type": "solid", "color": "#4f6d7a" }
+  }
+}

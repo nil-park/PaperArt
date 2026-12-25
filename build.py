@@ -26,12 +26,21 @@ from paperart.piano.layout import build_sheets as build_piano_sheets
 from paperart.piano.spec import PianoSpec
 from paperart.piano.spec import load_spec as load_piano_spec
 from paperart.piano.validate import validate_layout as validate_piano_layout
+from paperart.pleat_clicker.designs import list_designs as list_pleat_designs
+from paperart.pleat_clicker.designs import load_design as load_pleat_design
+from paperart.pleat_clicker.designs.base import PleatClickerSkin
+from paperart.pleat_clicker.layout import PleatSheetBundle
+from paperart.pleat_clicker.layout import build_sheets as build_pleat_sheets
+from paperart.pleat_clicker.spec import PleatClickerSpec
+from paperart.pleat_clicker.spec import load_spec as load_pleat_spec
+from paperart.pleat_clicker.validate import validate_layout as validate_pleat_layout
 from paperart.presets import validate_safe_name
 from paperart.printer import default_printer_name
 
 DEFAULT_SPEC_PATH = ROOT / "specs" / "clicker" / "compact.json"
 LARGE_SPEC_PATH = ROOT / "specs" / "clicker" / "large.json"
 DEFAULT_PIANO_SPEC_PATH = ROOT / "specs" / "piano" / "standard.json"
+DEFAULT_PLEAT_SPEC_PATH = ROOT / "specs" / "pleat_clicker" / "large.json"
 
 
 def _add_common_output_args(parser: argparse.ArgumentParser, default_out: str) -> None:
@@ -81,6 +90,14 @@ def parse_args() -> argparse.Namespace:
         help="Path to JSON dimension spec (defaults to specs/piano/standard.json).",
     )
     _add_common_output_args(piano_ap, "dist/piano/<slug>")
+
+    pleat_ap = subparsers.add_parser("pleat_clicker", help="Build A4 1-sheet 1-key pleated cotton clicker templates.")
+    pleat_ap.add_argument(
+        "--spec",
+        default=None,
+        help="Path to JSON dimension spec (defaults to specs/pleat_clicker/large.json).",
+    )
+    _add_common_output_args(pleat_ap, "dist/pleat_clicker/<slug>")
     return ap.parse_args()
 
 
@@ -284,12 +301,96 @@ def _run_piano(args: argparse.Namespace) -> int:
     return 0
 
 
+def _run_pleat_clicker(args: argparse.Namespace) -> int:
+    if args.list:
+        for name in list_pleat_designs():
+            print(name)
+        return 0
+
+    targets = list(args.targets)
+    if args.design:
+        targets.append(args.design)
+    if not targets:
+        targets = ["poc_blank"]
+    if args.out and len(targets) > 1:
+        print("[ERROR] --out cannot be combined with multiple targets.", file=sys.stderr)
+        return 1
+
+    prepared: list[tuple[PleatClickerSpec, PleatClickerSkin, str, str, PleatSheetBundle]] = []
+    seen_slugs: dict[str, str] = {}
+    spec_path = Path(args.spec) if args.spec is not None else DEFAULT_PLEAT_SPEC_PATH
+    spec = load_pleat_spec(spec_path)
+    for target in targets:
+        skin = load_pleat_design(target)
+        slug = validate_safe_name(getattr(skin, "output_slug", skin.name), "output directory name")
+        if slug in seen_slugs:
+            print(
+                f"[ERROR] Output slug collision '{slug}' between '{seen_slugs[slug]}' and '{target}'.", file=sys.stderr
+            )
+            return 1
+        seen_slugs[slug] = target
+        sheets = build_pleat_sheets(spec, skin)
+        report = validate_pleat_layout(
+            spec,
+            sheets.keycap,
+            sheets.housing,
+            reserved=sheets.reserved,
+            bleed=sheets.bleed_mm,
+        )
+        for w in report.warnings:
+            print(f"[WARN] ({target}) {w}")
+        if not report.ok:
+            for e in report.errors:
+                print(f"[ERROR] ({target}) {e}", file=sys.stderr)
+            return 1
+        prepared.append((spec, skin, target, slug, sheets))
+
+    dist_root = (ROOT / "dist" / "pleat_clicker").resolve()
+    for spec, skin, target, slug, sheets in prepared:
+        out_dir = _resolve_out_dir(dist_root, slug, args.out, "dist/pleat_clicker/")
+        result = write_and_export_sheets(
+            spec.page,
+            f"{skin.title} (A4 1:1)",
+            slug,
+            f"PaperArt pleat_clicker {slug} ({spec.name})",
+            sheets.pages_svg,
+            out_dir,
+            pdf=args.pdf,
+            png=args.png,
+            dpi=args.dpi,
+            do_print=args.do_print,
+            print_dry_run=args.print_dry_run,
+            printer=args.printer,
+            print_dpi=args.print_dpi,
+        )
+        print(f"OK: {target} -> {slug} ({spec.name}, {len(sheets.pages_svg)} page(s))")
+        print(
+            f"  Keycap   : {spec.keycap.width_mm:g} x {spec.keycap.width_mm:g} mm "
+            f"(upper {spec.keycap.upper_wall_mm:g}, pleat {spec.keycap.pleat_segment_mm:g}x2, "
+            f"rest protrusion {spec.rest_protrusion_mm:g} mm)"
+        )
+        print(
+            f"  Housing  : {spec.housing.width_mm:g} x {spec.housing.width_mm:g} x {spec.housing.height_mm:g} mm "
+            f"(hole {spec.housing.hole_mm:g} mm, clearance {spec.clearance_per_side_mm:g} mm/side)"
+        )
+        print(f"  SVG/HTML : {result.out_dir}")
+        if result.pdf_path is not None:
+            print(f"  PDF      : {result.pdf_path}")
+        if result.png_paths:
+            print(f"  PNG      : {', '.join(str(p) for p in result.png_paths)}")
+        if result.print_output is not None:
+            print(f"  PRINT    : {result.print_output}")
+    return 0
+
+
 def main() -> int:
     args = parse_args()
     if args.craft == "clicker":
         return _run_clicker(args)
     if args.craft == "piano":
         return _run_piano(args)
+    if args.craft == "pleat_clicker":
+        return _run_pleat_clicker(args)
     raise ValueError(f"Unsupported craft: {args.craft}")
 
 
