@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from .designs.base import BaseTopCtx, DesignSkin, PanelCtx, Side, SpringCtx, ThemeStyle
+from ..assets import Side
+from ..svg import fmt, group, line, path_d, poly, rect, text, wrap_svg
+from .designs.base import BaseTopCtx, DesignSkin, PanelCtx, SpringCtx, ThemeStyle
 from .geometry import (
     BaseNet,
     KeycapNet,
@@ -15,7 +17,6 @@ from .geometry import (
     build_spring_strip,
 )
 from .spec import ClickerSpec
-from .svg import fmt, group, line, path_d, poly, rect, text, wrap_svg
 from .validate import validate_layout
 
 

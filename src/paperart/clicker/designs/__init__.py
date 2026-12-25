@@ -15,8 +15,9 @@ _BUILTINS: dict[str, type[DesignSkin]] = {
     PocBlankSkin.name: PocBlankSkin,
 }
 
-PRESETS_DIR = Path(__file__).resolve().parents[3] / "presets"
-LOCAL_PRESETS_DIR = PRESETS_DIR / "local"
+REPO_ROOT = Path(__file__).resolve().parents[4]
+PRESETS_DIR = REPO_ROOT / "presets" / "clicker"
+LOCAL_PRESETS_DIR = REPO_ROOT / "presets" / "local" / "clicker"
 
 
 def _discover_entries() -> dict[str, tuple[str, Path, str | None]]:

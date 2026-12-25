@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from ..svg import line, text
+from ...svg import line, text
 from .base import BaseSkin, BaseTopCtx, PanelCtx, SpringCtx, ThemeStyle
 
 

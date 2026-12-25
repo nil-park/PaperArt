@@ -1,7 +1,7 @@
 [project]
 name = "paperart"
 version = "0.0.0"
-description = "Modular A4 1:1 paper keycap clicker net generator (stdlib only at runtime)"
+description = "Modular A4 1:1 paper craft net generator (stdlib only at runtime)"
 requires-python = ">=3.13,<3.14"
 
 # 런타임 코드는 Python 표준 라이브러리만 사용하고, 아래는 개발·검증용 도구다.

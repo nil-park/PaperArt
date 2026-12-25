@@ -9,8 +9,68 @@ from html import escape
 from pathlib import Path
 from typing import Any, Literal
 
-from ..svg import fmt
-from .base import Side, embed_image_rect
+from .svg import fmt
+
+Side = Literal["N", "E", "S", "W"]
+
+
+def image_data_uri(path: str | Path) -> str:
+    """Encode a local PNG/JPG/SVG asset as a self-contained data URI."""
+    p = Path(path)
+    mime, _ = mimetypes.guess_type(p.name)
+    if not mime:
+        mime = "application/octet-stream"
+    encoded = base64.b64encode(p.read_bytes()).decode("ascii")
+    return f"data:{mime};base64,{encoded}"
+
+
+def embed_image_rect(
+    path: str | Path,
+    x: float,
+    y: float,
+    width: float,
+    height: float,
+    fit: Literal["cover", "contain", "stretch"] = "cover",
+    pixelated: bool = False,
+) -> str:
+    """Build an SVG <image> tag with explicit fit mode and optional pixel rendering."""
+    par = {
+        "cover": "xMidYMid slice",
+        "contain": "xMidYMid meet",
+        "stretch": "none",
+    }[fit]
+    rendering = ' style="image-rendering:pixelated"' if pixelated else ""
+    return (
+        f'<image x="{fmt(x)}" y="{fmt(y)}" '
+        f'width="{fmt(width)}" height="{fmt(height)}" '
+        f'preserveAspectRatio="{par}"{rendering} href="{image_data_uri(path)}"/>'
+    )
+
+
+def pixel_grid(
+    rows: list[str],
+    palette: dict[str, str],
+    x: float,
+    y: float,
+    cell_w: float,
+    cell_h: float | None = None,
+    bleed_overlap: float = 0.02,
+) -> str:
+    """Render an ASCII bitmap as crisp vector rectangles with tiny overlap to avoid seams."""
+    ch = cell_w if cell_h is None else cell_h
+    parts: list[str] = []
+    for r, row in enumerate(rows):
+        for c, key in enumerate(row):
+            color = palette.get(key)
+            if not color:
+                continue
+            parts.append(
+                f'<rect x="{fmt(x + c * cell_w)}" y="{fmt(y + r * ch)}" '
+                f'width="{fmt(cell_w + bleed_overlap)}" height="{fmt(ch + bleed_overlap)}" '
+                f'fill="{color}" stroke="none" shape-rendering="crispEdges"/>'
+            )
+    return "\n".join(parts)
+
 
 _HEX_COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
 _PLACEHOLDER_RE = re.compile(r"\{\{([a-zA-Z0-9_]+)\}\}")

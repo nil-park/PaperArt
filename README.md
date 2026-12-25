@@ -1,6 +1,6 @@
 # PaperArt
 
-순수 Python 표준 라이브러리만으로 A4 1:1 종이 키캡 클리커 전개도를 생성하는 도구다. 치수·접합부 기하학과 디자인 프리셋 데이터를 분리해서, 새 변형(variation)은 Python 코드 없이 JSON 파일이나 번들(`manifest.json` 및 아이콘 파일)로 추가할 수 있다.
+순수 Python 표준 라이브러리만으로 A4 1:1 종이 공예 전개도를 생성하는 도구다. 현재는 키캡 클리커(`clicker`)를 지원한다. 치수·접합부 기하학과 디자인 프리셋 데이터를 분리해서, 새 변형(variation)은 Python 코드 없이 JSON 파일이나 번들(`manifest.json` 및 아이콘 파일)로 추가할 수 있다.
 
 ## 주요 기능
 
@@ -12,27 +12,27 @@
 ## 실행 방법
 
 ```powershell
-# 사용 가능한 스킨, 프리셋, 로컬 번들 변형 목록
-python build.py --list
+# 사용 가능한 클리커 스킨, 프리셋, 로컬 번들 변형 목록
+python build.py clicker --list
 
 # 기본 PoC 도안 생성 (16mm 콤팩트, A4 1장)
-python build.py poc_blank --pdf --png
+python build.py clicker poc_blank --pdf --png
 
 # 공개 예시 프리셋 생성
-python build.py example_classic --pdf --png
+python build.py clicker example_classic --pdf --png
 
-# 로컬 번들 변형을 지정해 바로 인쇄 (예: presets/local/<bundle>/manifest.json)
-python build.py <bundle>/<variant> --print
+# 로컬 번들 변형을 지정해 바로 인쇄 (예: presets/local/clicker/<bundle>/manifest.json)
+python build.py clicker <bundle>/<variant> --print
 
 # 여러 대상을 한 번에 PDF/PNG 생성
-python build.py <bundle>/orange <bundle>/teal --pdf --png
+python build.py clicker <bundle>/orange <bundle>/teal --pdf --png
 
-# 대형(26mm, A4 2장) 옵션으로 생성 (dist/<대상>_large에 별도 저장)
-python build.py example_classic --large --pdf --png
-python build.py <bundle>/orange --large --print
+# 대형(26mm, A4 2장) 옵션으로 생성 (dist/clicker/<대상>_large에 별도 저장)
+python build.py clicker example_classic --large --pdf --png
+python build.py clicker <bundle>/orange --large --print
 
 # 사용자 지정 스펙 JSON으로 생성
-python build.py --spec path/to/spec.json example_classic --pdf --png
+python build.py clicker --spec path/to/spec.json example_classic --pdf --png
 ```
 
 개발 환경(`uv`, Node.js/`npx`, Git Bash `make` 필요)에서는 Git Bash에서 포매팅과 검사를 실행한다.
@@ -44,7 +44,7 @@ make test     # 수정 없이 ruff check + ruff format --check + pyright + pytes
 
 ## 색상 manifest와 아이콘 번들 추가 방법
 
-변형마다 Python 코드를 쓰지 않고 `presets/local/<bundle>/`(Git 제외) 또는 `presets/<bundle>/`(공개 가능) 아래에 `manifest.json`과 아이콘 파일을 배치한다.
+변형마다 Python 코드를 쓰지 않고 `presets/local/clicker/<bundle>/`(Git 제외) 또는 `presets/clicker/<bundle>/`(공개 가능) 아래에 `manifest.json`과 아이콘 파일을 배치한다.
 
 ```json
 {
@@ -79,9 +79,9 @@ make test     # 수정 없이 ruff check + ruff format --check + pyright + pytes
 - 지원 `type`: `solid`, `shaded`, `brick`, `circle_letter`, `icon`, `image`
 - 아이콘 파일은 `.svg`(`{{token}}` 색상 치환 지원) 외에도 PNG, JPG, GIF처럼 `mimetypes`와 Edge가 지원하는 래스터 형식을 쓸 수 있다.
 - 주의: `presets/local/`은 Git에 추적되지 않으므로 `git clean -fdx`를 실행하면 삭제된다. 별도로 백업한다.
-- 기존 `presets/example_classic.json`처럼 단일 `.json` 프리셋도 계속 지원한다.
+- 기존 `presets/clicker/example_classic.json`처럼 단일 `.json` 프리셋도 계속 지원한다.
 
 ## 인쇄 주의사항
 
-- `build.py --print`는 드라이버 회전 버그를 피하려고 A4 세로 고정, 소프트웨어 90° 회전, 하드 마진 보정으로 1:1 출력한다.
+- `build.py clicker --print`는 드라이버 회전 버그를 피하려고 A4 세로 고정, 소프트웨어 90° 회전, 하드 마진 보정으로 1:1 출력한다.
 - 출력 후 도안의 **가로·세로 `50mm` 축척 확인 자**를 실제 자로 재서 일치하는지 확인한다.

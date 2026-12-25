@@ -6,7 +6,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
-from .spec import ClickerSpec
+from .page import PageSpec
 
 
 def find_edge() -> Path | None:
@@ -30,8 +30,8 @@ def _strip_xml_decl(svg: str) -> str:
     return svg
 
 
-def build_print_html(spec: ClickerSpec, title: str, pages_svg: list[str] | tuple[str, ...]) -> str:
-    pw, ph = spec.page.width_mm, spec.page.height_mm
+def build_print_html(page: PageSpec, title: str, pages_svg: list[str] | tuple[str, ...]) -> str:
+    pw, ph = page.width_mm, page.height_mm
     sections = "\n".join(f'  <section class="page">\n{_strip_xml_decl(svg)}\n  </section>' for svg in pages_svg)
     return f"""<!DOCTYPE html>
 <html lang="ko">
@@ -91,8 +91,8 @@ def build_print_html(spec: ClickerSpec, title: str, pages_svg: list[str] | tuple
 """
 
 
-def _build_single_page_html(spec: ClickerSpec, svg: str) -> str:
-    pw, ph = spec.page.width_mm, spec.page.height_mm
+def _build_single_page_html(page: PageSpec, svg: str) -> str:
+    pw, ph = page.width_mm, page.height_mm
     return (
         '<!DOCTYPE html><html lang="ko"><head><meta charset="UTF-8">'
         f"<style>*{{margin:0;padding:0;}}html,body{{width:{pw:g}mm;height:{ph:g}mm;background:#fff;overflow:hidden;}}"
@@ -116,17 +116,17 @@ def render_pdf(html_path: Path, pdf_path: Path) -> None:
     subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
-def render_png(spec: ClickerSpec, svg_text: str, png_path: Path, dpi: int = 150) -> None:
+def render_png(page: PageSpec, svg_text: str, png_path: Path, dpi: int = 150) -> None:
     """Rasterize one SVG page via headless Edge at exact A4 aspect ratio for visual QA."""
     edge = find_edge()
     if edge is None:
         raise RuntimeError("Microsoft Edge not found; cannot export PNG headlessly.")
     # CSS layout always maps 1in = 96px; scale via device-scale-factor so SVG fills the canvas.
-    css_w = round(spec.page.width_mm / 25.4 * 96.0)
-    css_h = round(spec.page.height_mm / 25.4 * 96.0)
+    css_w = round(page.width_mm / 25.4 * 96.0)
+    css_h = round(page.height_mm / 25.4 * 96.0)
     scale = dpi / 96.0
     tmp_html = png_path.with_suffix(".preview.html")
-    tmp_html.write_text(_build_single_page_html(spec, svg_text), encoding="utf-8")
+    tmp_html.write_text(_build_single_page_html(page, svg_text), encoding="utf-8")
     try:
         cmd = [
             str(edge),

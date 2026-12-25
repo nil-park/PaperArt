@@ -1,4 +1,4 @@
-"""CLI entrypoint to list, build, validate, export, and print A4 clicker sheets."""
+"""CLI entrypoint to list, build, validate, export, and print A4 paper craft sheets."""
 
 from __future__ import annotations
 
@@ -10,51 +10,63 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT / "src"))
 
-from paperart.designs import list_designs, load_design
-from paperart.designs.base import DesignSkin
-from paperart.designs.preset import validate_safe_name
-from paperart.layout import SheetBundle, build_sheets
+from paperart.clicker.designs import list_designs, load_design
+from paperart.clicker.designs.base import DesignSkin
+from paperart.clicker.designs.preset import validate_safe_name
+from paperart.clicker.layout import SheetBundle, build_sheets
+from paperart.clicker.spec import ClickerSpec, load_spec
+from paperart.clicker.validate import validate_layout
 from paperart.printer import default_printer_name, print_pages
 from paperart.render import build_print_html, render_pdf, render_png
-from paperart.spec import ClickerSpec, load_spec
-from paperart.validate import validate_layout
 
-DEFAULT_SPEC_PATH = ROOT / "specs" / "clicker_1x4.json"
-LARGE_SPEC_PATH = ROOT / "specs" / "clicker_1x4_large.json"
+DEFAULT_SPEC_PATH = ROOT / "specs" / "clicker" / "compact.json"
+LARGE_SPEC_PATH = ROOT / "specs" / "clicker" / "large.json"
 
 _GENERATED_PAGE_RE = re.compile(r"^page\d+(_\d+dpi)?\.(svg|png)$")
 
 
 def parse_args() -> argparse.Namespace:
-    ap = argparse.ArgumentParser(description="Build A4 paper keycap clicker templates.")
-    ap.add_argument(
+    ap = argparse.ArgumentParser(description="Build A4 paper craft templates.")
+    subparsers = ap.add_subparsers(dest="craft", required=True)
+    clicker_ap = subparsers.add_parser("clicker", help="Build A4 paper keycap clicker templates.")
+    clicker_ap.add_argument(
         "targets",
         nargs="*",
         help="Design ID(s) or file paths (e.g. poc_blank, example_classic, my_bundle/variant_a).",
     )
-    ap.add_argument(
+    clicker_ap.add_argument(
         "--list", action="store_true", help="List all available skins, presets, and local bundle variants."
     )
-    spec_group = ap.add_mutually_exclusive_group()
+    spec_group = clicker_ap.add_mutually_exclusive_group()
     spec_group.add_argument(
         "--spec",
         default=None,
-        help="Path to JSON dimension spec (defaults to specs/clicker_1x4.json).",
+        help="Path to JSON dimension spec (defaults to specs/clicker/compact.json).",
     )
     spec_group.add_argument(
         "--large",
         action="store_true",
-        help="Use the 2-page large spec (26mm keycap, specs/clicker_1x4_large.json).",
+        help="Use the 2-page large spec (26mm keycap, specs/clicker/large.json).",
     )
-    ap.add_argument("--design", default=None, help="Design ID or path (alias for positional target).")
-    ap.add_argument("--out", default=None, help="Output directory (single target only; defaults to dist/<slug>).")
-    ap.add_argument("--pdf", action="store_true", help="Export A4 landscape PDF via Edge.")
-    ap.add_argument("--png", action="store_true", help="Export PNG previews via Edge.")
-    ap.add_argument("--dpi", type=int, default=150, help="PNG preview DPI (default: 150).")
-    ap.add_argument("--print", dest="do_print", action="store_true", help="Send 1:1 300 DPI sheets to printer.")
-    ap.add_argument("--print-dry-run", action="store_true", help="Verify print geometry without sending paper.")
-    ap.add_argument("--printer", default=None, help=f"Target Windows printer (default: {default_printer_name()}).")
-    ap.add_argument("--print-dpi", type=int, default=300, help="Raster DPI for direct printing (default: 300).")
+    clicker_ap.add_argument("--design", default=None, help="Design ID or path (alias for positional target).")
+    clicker_ap.add_argument(
+        "--out", default=None, help="Output directory (single target only; defaults to dist/clicker/<slug>)."
+    )
+    clicker_ap.add_argument("--pdf", action="store_true", help="Export A4 landscape PDF via Edge.")
+    clicker_ap.add_argument("--png", action="store_true", help="Export PNG previews via Edge.")
+    clicker_ap.add_argument("--dpi", type=int, default=150, help="PNG preview DPI (default: 150).")
+    clicker_ap.add_argument(
+        "--print", dest="do_print", action="store_true", help="Send 1:1 300 DPI sheets to printer."
+    )
+    clicker_ap.add_argument(
+        "--print-dry-run", action="store_true", help="Verify print geometry without sending paper."
+    )
+    clicker_ap.add_argument(
+        "--printer", default=None, help=f"Target Windows printer (default: {default_printer_name()})."
+    )
+    clicker_ap.add_argument(
+        "--print-dpi", type=int, default=300, help="Raster DPI for direct printing (default: 300)."
+    )
     return ap.parse_args()
 
 
@@ -77,13 +89,13 @@ def _write_and_export(
     sheets: SheetBundle,
     args: argparse.Namespace,
 ) -> None:
-    dist_root = (ROOT / "dist").resolve()
+    dist_root = (ROOT / "dist" / "clicker").resolve()
     if args.out:
         out_dir = Path(args.out).resolve()
     else:
         out_dir = (dist_root / slug).resolve()
         if dist_root not in out_dir.parents:
-            raise ValueError(f"Output directory escapes dist/: {out_dir}")
+            raise ValueError(f"Output directory escapes dist/clicker/: {out_dir}")
     out_dir.mkdir(parents=True, exist_ok=True)
     _clean_previous_outputs(out_dir, slug)
 
@@ -92,7 +104,7 @@ def _write_and_export(
 
     html_path = out_dir / f"{slug}_a4.html"
     html_path.write_text(
-        build_print_html(spec, f"{skin.title} (A4 1:1)", sheets.pages_svg),
+        build_print_html(spec.page, f"{skin.title} (A4 1:1)", sheets.pages_svg),
         encoding="utf-8",
     )
 
@@ -116,7 +128,7 @@ def _write_and_export(
         png_paths: list[Path] = []
         for idx, svg_text in enumerate(sheets.pages_svg, start=1):
             p = out_dir / f"page{idx}.png"
-            render_png(spec, svg_text, p, dpi=args.dpi)
+            render_png(spec.page, svg_text, p, dpi=args.dpi)
             png_paths.append(p)
         print(f"  PNG      : {', '.join(str(p) for p in png_paths)}")
 
@@ -124,14 +136,14 @@ def _write_and_export(
         print_paths: list[Path] = []
         for idx, svg_text in enumerate(sheets.pages_svg, start=1):
             p = out_dir / f"page{idx}_{args.print_dpi}dpi.png"
-            render_png(spec, svg_text, p, dpi=args.print_dpi)
+            render_png(spec.page, svg_text, p, dpi=args.print_dpi)
             print_paths.append(p)
         out = print_pages(
-            spec,
+            spec.page,
             print_paths,
             printer_name=args.printer,
             dry_run=args.print_dry_run and not args.do_print,
-            job_name=f"PaperArt {slug} ({spec.name})",
+            job_name=f"PaperArt clicker {slug} ({spec.name})",
         )
         print(f"  PRINT    : {out}")
 

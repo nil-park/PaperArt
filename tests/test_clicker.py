@@ -14,12 +14,12 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from paperart.designs import load_design
-from paperart.designs.base import BaseSkin, BaseTopCtx, PanelCtx, ThemeStyle
-from paperart.layout import build_sheets
-from paperart.spec import load_spec
+from paperart.clicker.designs import load_design
+from paperart.clicker.designs.base import BaseSkin, BaseTopCtx, PanelCtx, ThemeStyle
+from paperart.clicker.layout import build_sheets
+from paperart.clicker.spec import load_spec
+from paperart.clicker.validate import validate_layout
 from paperart.svg import rect
-from paperart.validate import validate_layout
 
 
 def _apply_transform(tf: str, px: float, py: float) -> tuple[float, float]:
@@ -57,7 +57,7 @@ class DummyColorSkin(BaseSkin):
 
 class PaperArtTests(unittest.TestCase):
     def setUp(self) -> None:
-        self.spec = load_spec(ROOT / "specs" / "clicker_1x4.json")
+        self.spec = load_spec(ROOT / "specs" / "clicker" / "compact.json")
         self.skin = load_design("poc_blank")
         self.sheets = build_sheets(self.spec, self.skin)
 
@@ -235,7 +235,7 @@ class PaperArtTests(unittest.TestCase):
                 self.assertAlmostEqual(got[1], exp[1], places=4)
 
     def test_asymmetric_margin_mirrors_bottom_guides(self) -> None:
-        data = json.loads((ROOT / "specs" / "clicker_1x4.json").read_text(encoding="utf-8"))
+        data = json.loads((ROOT / "specs" / "clicker" / "compact.json").read_text(encoding="utf-8"))
         data["base"]["margin_top_mm"] = 4.0
         data["base"]["margin_bottom_mm"] = 9.5
         with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False, encoding="utf-8") as f:
@@ -313,7 +313,7 @@ class PaperArtTests(unittest.TestCase):
                         self.assertNotIn(r.attrib.get("class"), ("glue", "end-white"))
                     self.assertEqual(g.findall(".//svg:text", ns_svg), [])
         # Fewer than 3 cells must still fail validation
-        data = json.loads((ROOT / "specs" / "clicker_1x4.json").read_text(encoding="utf-8"))
+        data = json.loads((ROOT / "specs" / "clicker" / "compact.json").read_text(encoding="utf-8"))
         data["spring"]["cells"] = 2
         with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False, encoding="utf-8") as f:
             json.dump(data, f)
@@ -336,7 +336,7 @@ class PaperArtTests(unittest.TestCase):
             tmp_path.unlink(missing_ok=True)
 
     def test_keycaps_zero_gap_shared_cuts_and_bleed(self) -> None:
-        from paperart.validate import check_tabs_disjoint
+        from paperart.clicker.validate import check_tabs_disjoint
 
         keycaps = self.sheets.keycaps
         span = self.spec.keycap.net_span_mm
@@ -381,7 +381,7 @@ class PaperArtTests(unittest.TestCase):
 
     def test_default_compact_single_page_and_large_two_pages(self) -> None:
         self.assertEqual(len(self.sheets.pages_svg), 1)
-        large = load_spec(ROOT / "specs" / "clicker_1x4_large.json")
+        large = load_spec(ROOT / "specs" / "clicker" / "large.json")
         large_sheets = build_sheets(large, self.skin)
         self.assertEqual(len(large_sheets.pages_svg), 2)
         self.assertEqual(large.spring.cells, 14)
@@ -399,7 +399,7 @@ class PaperArtTests(unittest.TestCase):
 
     def test_json_preset_builds_clean_svgs(self) -> None:
         ns_svg = {"svg": "http://www.w3.org/2000/svg"}
-        large = load_spec(ROOT / "specs" / "clicker_1x4_large.json")
+        large = load_spec(ROOT / "specs" / "clicker" / "large.json")
         skin = load_design("example_classic")
         for spec in (self.spec, large):
             sheets = build_sheets(spec, skin)
@@ -429,15 +429,15 @@ class PaperArtTests(unittest.TestCase):
                         self.assertEqual(texts, [], msg=f"Unexpected spring text in {gid}: {texts}")
 
     def test_unknown_preset_fill_raises(self) -> None:
-        from paperart.designs.preset import PresetSkin
+        from paperart.clicker.designs.preset import PresetSkin
 
         bad_skin = PresetSkin({"name": "bad", "keycaps": [{"top": {"type": "nonexistent"}}]})
         with self.assertRaises(ValueError):
             build_sheets(self.spec, bad_skin)
 
     def test_preset_validation_escaping_and_bundle_tokens(self) -> None:
-        from paperart.designs.assets import circle_letter_top, validate_hex_color
-        from paperart.designs.preset import PresetSkin, load_bundle_variant
+        from paperart.assets import circle_letter_top, validate_hex_color
+        from paperart.clicker.designs.preset import PresetSkin, load_bundle_variant
 
         # Unsafe name rejected
         with self.assertRaises(ValueError):
@@ -486,7 +486,7 @@ class PaperArtTests(unittest.TestCase):
             ET.fromstring(sheets.pages_svg[0])
 
     def test_validate_uses_effective_bleed_and_rejects_negative(self) -> None:
-        from paperart.designs.preset import PresetSkin
+        from paperart.clicker.designs.preset import PresetSkin
 
         huge_bleed_skin = PresetSkin(
             {
@@ -531,7 +531,7 @@ class PaperArtTests(unittest.TestCase):
         self.assertEqual(len(huge_sheets.pages_svg), 2)
 
     def test_two_page_float_spring_abut_and_reserved_checks(self) -> None:
-        data = json.loads((ROOT / "specs" / "clicker_1x4_large.json").read_text(encoding="utf-8"))
+        data = json.loads((ROOT / "specs" / "clicker" / "large.json").read_text(encoding="utf-8"))
         data["spring"]["width_mm"] = 17.4
         data["spring"]["cells"] = 10
         with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False, encoding="utf-8") as f:
@@ -553,7 +553,7 @@ class PaperArtTests(unittest.TestCase):
         finally:
             tmp_path.unlink(missing_ok=True)
 
-        bad_data = json.loads((ROOT / "specs" / "clicker_1x4_large.json").read_text(encoding="utf-8"))
+        bad_data = json.loads((ROOT / "specs" / "clicker" / "large.json").read_text(encoding="utf-8"))
         bad_data["spring"]["cells"] = 11
         bad_data["base"]["margin_top_mm"] = 13.0
         bad_data["base"]["margin_bottom_mm"] = 13.0
@@ -579,9 +579,9 @@ class PaperArtTests(unittest.TestCase):
 
         # Horizontal 2-page (16x224mm 14-cell) uses zero-gap keycap row + shared cuts,
         # accepts bleed=1.0, and rejects bleed=8.0 hitting springs/reserved areas.
-        from paperart.validate import check_tabs_disjoint
+        from paperart.clicker.validate import check_tabs_disjoint
 
-        large = load_spec(ROOT / "specs" / "clicker_1x4_large.json")
+        large = load_spec(ROOT / "specs" / "clicker" / "large.json")
         large_sheets = build_sheets(large, self.skin)
         span = large.keycap.net_span_mm
         for i in range(len(large_sheets.keycaps) - 1):
@@ -641,7 +641,7 @@ class PaperArtTests(unittest.TestCase):
         self.assertFalse(any("베이스:" in t for t in base_texts), msg=base_texts)
 
     def test_single_page_falls_back_to_two_pages_when_gap_grows(self) -> None:
-        data = json.loads((ROOT / "specs" / "clicker_1x4.json").read_text(encoding="utf-8"))
+        data = json.loads((ROOT / "specs" / "clicker" / "compact.json").read_text(encoding="utf-8"))
         data["base"]["hole_gap_mm"] = 10.0
         with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False, encoding="utf-8") as f:
             json.dump(data, f)
@@ -668,7 +668,7 @@ class PaperArtTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as td:
             res = subprocess.run(
-                [sys.executable, str(ROOT / "build.py"), "example_classic", "--large", "--out", td],
+                [sys.executable, str(ROOT / "build.py"), "clicker", "example_classic", "--large", "--out", td],
                 cwd=ROOT,
                 capture_output=True,
                 text=True,
@@ -685,10 +685,11 @@ class PaperArtTests(unittest.TestCase):
                 [
                     sys.executable,
                     str(ROOT / "build.py"),
+                    "clicker",
                     "example_classic",
                     "--large",
                     "--spec",
-                    "specs/clicker_1x4.json",
+                    "specs/clicker/compact.json",
                     "--out",
                     td_conflict,
                 ],
@@ -713,7 +714,7 @@ class PaperArtTests(unittest.TestCase):
         self.assertEqual(res.stdout.strip(), "", msg=f"Untracked local dir violation: {res.stdout}")
 
     def test_no_duplicate_fold_segments(self) -> None:
-        from paperart.geometry import Segment
+        from paperart.clicker.geometry import Segment
         from paperart.svg import Point
 
         def norm(seg: Segment) -> tuple[Point, Point]:

@@ -7,7 +7,7 @@ import re
 from pathlib import Path
 from typing import Any, cast
 
-from .assets import render_fill
+from ...assets import render_fill
 from .base import BaseSkin, BaseTopCtx, PanelCtx, SpringCtx, ThemeStyle
 
 _SAFE_NAME_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_-]*$")

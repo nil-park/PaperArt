@@ -5,9 +5,9 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass
 
+from ..svg import Point
 from .geometry import BaseNet, KeycapNet, SpringStripNet, TabPoly
 from .spec import ClickerSpec
-from .svg import Point
 
 
 @dataclass(frozen=True)

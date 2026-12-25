@@ -4,9 +4,10 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from .designs.base import HoleRect, Side
+from ..assets import Side
+from ..svg import Point, fmt
+from .designs.base import HoleRect
 from .spec import ClickerSpec
-from .svg import Point, fmt
 
 Segment = tuple[Point, Point]
 

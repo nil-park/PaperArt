@@ -6,12 +6,7 @@ import json
 from dataclasses import dataclass
 from pathlib import Path
 
-
-@dataclass(frozen=True)
-class PageSpec:
-    width_mm: float
-    height_mm: float
-    safe_margin_mm: float
+from ..page import PageSpec
 
 
 @dataclass(frozen=True)

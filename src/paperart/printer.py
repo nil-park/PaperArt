@@ -6,7 +6,7 @@ import os
 import subprocess
 from pathlib import Path
 
-from .spec import ClickerSpec
+from .page import PageSpec
 
 DEFAULT_PRINTER = "Samsung SL-C510W"
 SCRIPT_PATH = Path(__file__).resolve().parents[2] / "scripts" / "print_images.ps1"
@@ -17,14 +17,14 @@ def default_printer_name() -> str:
 
 
 def print_pages(
-    spec: ClickerSpec,
+    page: PageSpec,
     image_paths: list[Path],
     printer_name: str | None = None,
     dry_run: bool = False,
-    job_name: str = "PaperArt Clicker",
+    job_name: str = "PaperArt",
 ) -> str:
     target = printer_name or default_printer_name()
-    landscape = spec.page.width_mm > spec.page.height_mm
+    landscape = page.width_mm > page.height_mm
     # PowerShell -File binds only the first item to string[] when passed separately, so use -Command with @(...).
     quoted_imgs = ", ".join("'" + str(p.resolve()).replace("'", "''") + "'" for p in image_paths)
     ps_script = str(SCRIPT_PATH.resolve()).replace("'", "''")
@@ -37,7 +37,7 @@ def print_pages(
         flags += " -DryRun"
     ps_cmd = (
         f"& '{ps_script}' -PrinterName '{ps_printer}' "
-        f"-WidthMm {spec.page.width_mm:g} -HeightMm {spec.page.height_mm:g} "
+        f"-WidthMm {page.width_mm:g} -HeightMm {page.height_mm:g} "
         f"-JobName '{ps_job}'{flags} -Images @({quoted_imgs})"
     )
     res = subprocess.run(
