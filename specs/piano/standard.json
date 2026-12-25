@@ -1,0 +1,65 @@
+{
+  "name": "piano_1oct_standard",
+  "description": "1-octave hinged paper mini piano (A4 landscape 3 sheets, 22mm pitch, 6mm key travel, 80g paper)",
+  "page": {
+    "width_mm": 297.0,
+    "height_mm": 210.0,
+    "safe_margin_mm": 8.0
+  },
+  "paper": {
+    "gsm": 80,
+    "thickness_mm": 0.1
+  },
+  "keyboard": {
+    "white_pitch_mm": 22.0,
+    "white_gap_mm": 1.0,
+    "white_length_mm": 64.0,
+    "white_front_paddle_len_mm": 24.0,
+    "white_wall_height_mm": 12.0,
+    "black_width_mm": 12.0,
+    "black_gap_mm": 1.5,
+    "black_length_mm": 38.5,
+    "black_wall_height_mm": 19.0,
+    "travel_mm": 6.0,
+    "mount_height_mm": 18.0,
+    "hinge_tab_depth_mm": 10.0,
+    "rear_chamfer_mm": 2.5,
+    "key_tab_depth_mm": 5.0,
+    "key_tab_taper_mm": 1.8
+  },
+  "keel_rib": {
+    "width_mm": 6.4,
+    "height_mm": 11.0,
+    "start_y_mm": 3.0,
+    "end_y_mm": 49.0,
+    "rear_chamfer_mm": 2.5
+  },
+  "housing": {
+    "tray_clearance_per_side_mm": 1.0,
+    "box_width_mm": 155.0,
+    "rear_box_depth_mm": 20.0,
+    "header_setback_mm": 1.5,
+    "header_height_mm": 16.0,
+    "front_rail_gap_mm": 1.5,
+    "front_rail_depth_mm": 10.0,
+    "front_rail_height_mm": 12.0,
+    "tray_wall_height_mm": 18.0,
+    "box_glue_tab_mm": 6.0,
+    "box_tab_taper_mm": 2.0
+  },
+  "spring": {
+    "black_width_mm": 10.0,
+    "black_cells": 8,
+    "black_cell_pitch_mm": 11.0,
+    "white_width_mm": 12.0,
+    "white_cells": 8,
+    "white_cell_pitch_mm": 10.0
+  },
+  "print": {
+    "bleed_mm": 0.0,
+    "ruler_mm": 50.0,
+    "cut_stroke_mm": 0.35,
+    "fold_stroke_mm": 0.25,
+    "guide_stroke_mm": 0.16
+  }
+}

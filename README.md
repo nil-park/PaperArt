@@ -1,10 +1,11 @@
 # PaperArt
 
-순수 Python 표준 라이브러리만으로 A4 1:1 종이 공예 전개도를 생성하는 도구다. 현재는 키캡 클리커(`clicker`)를 지원한다. 치수·접합부 기하학과 디자인 프리셋 데이터를 분리해서, 새 변형(variation)은 Python 코드 없이 JSON 파일이나 번들(`manifest.json` 및 아이콘 파일)로 추가할 수 있다.
+순수 Python 표준 라이브러리만으로 A4 1:1 종이 공예 전개도를 생성하는 도구다. 현재는 키캡 클리커(`clicker`)와 1옥타브 종이 미니 피아노(`piano`)를 지원한다. 치수·접합부 기하학과 디자인 프리셋 데이터를 분리해서, 새 변형(variation)은 Python 코드 없이 JSON 파일이나 번들(`manifest.json` 및 아이콘 파일)로 추가할 수 있다.
 
 ## 주요 기능
 
-- 기본 콤팩트 규격(`16×16×13.5mm`, `13×182mm` 14칸 스프링, A4 1장)과 대형 규격(`26×26×22mm`, `16×224mm` 14칸 스프링, A4 2장)을 지원하고, 실제 배치 검증 결과에 따라 1장 또는 2장으로 자동 조판한다.
+- 기본 콤팩트 클리커 규격(`16×16×13.5mm`, `13×182mm` 14칸 스프링, A4 1장)과 대형 규격(`26×26×22mm`, `16×224mm` 14칸 스프링, A4 2장)을 지원하고, 실제 배치 검증 결과에 따라 1장 또는 2장으로 자동 조판한다.
+- 1옥타브 종이 미니 피아노(`22mm` 피치, 흰 건반 7개·검은 건반 5개·용골 리브 3개·트레이·앞쪽 레일·상단 헤더·단일 지그재그 스프링, A4 3장)의 힌지 유격과 회전 간섭을 자동으로 검증하고 조판한다.
 - 베이스 모서리 12개 완봉, 키캡 바람개비 탭, 결을 통일한 스프링(콤팩트 수직·대형 가로)을 포함하고, 키캡 4개와 스프링 띠 8개는 간격 `0` 공유 칼선으로 배치해 가위질을 줄인다.
 - 자기 교차, 탭 겹침, 구멍 유격, 부품 무겹침, 스프링 압축 두께, A4 여백을 자동으로 검증한다.
 - Edge headless 기반 PDF·PNG 변환과 `Samsung SL-C510W` 1:1 직인쇄(A4 세로 고정, 소프트웨어 90° 회전, 하드 마진 보정)를 지원한다.
@@ -33,6 +34,12 @@ python build.py clicker <bundle>/orange --large --print
 
 # 사용자 지정 스펙 JSON으로 생성
 python build.py clicker --spec path/to/spec.json example_classic --pdf --png
+
+# 1옥타브 종이 미니 피아노 목록 및 도안 생성 (A4 가로 3장, dist/piano/<대상>)
+python build.py piano --list
+python build.py piano poc_blank --pdf --png
+python build.py piano example_classic --pdf --png
+python build.py piano example_classic --print-dry-run
 ```
 
 개발 환경(`uv`, Node.js/`npx`, Git Bash `make` 필요)에서는 Git Bash에서 포매팅과 검사를 실행한다.
@@ -80,6 +87,7 @@ make test     # 수정 없이 ruff check + ruff format --check + pyright + pytes
 - 아이콘 파일은 `.svg`(`{{token}}` 색상 치환 지원) 외에도 PNG, JPG, GIF처럼 `mimetypes`와 Edge가 지원하는 래스터 형식을 쓸 수 있다.
 - 주의: `presets/local/`은 Git에 추적되지 않으므로 `git clean -fdx`를 실행하면 삭제된다. 별도로 백업한다.
 - 기존 `presets/clicker/example_classic.json`처럼 단일 `.json` 프리셋도 계속 지원한다.
+- 피아노 프리셋과 로컬 번들은 `presets/piano/`와 `presets/local/piano/` 아래에 같은 형식으로 배치한다.
 
 ## 인쇄 주의사항
 

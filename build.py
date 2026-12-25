@@ -3,40 +3,64 @@
 from __future__ import annotations
 
 import argparse
-import re
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT / "src"))
 
-from paperart.clicker.designs import list_designs, load_design
+from paperart.clicker.designs import list_designs as list_clicker_designs
+from paperart.clicker.designs import load_design as load_clicker_design
 from paperart.clicker.designs.base import DesignSkin
-from paperart.clicker.designs.preset import validate_safe_name
-from paperart.clicker.layout import SheetBundle, build_sheets
-from paperart.clicker.spec import ClickerSpec, load_spec
-from paperart.clicker.validate import validate_layout
-from paperart.printer import default_printer_name, print_pages
-from paperart.render import build_print_html, render_pdf, render_png
+from paperart.clicker.layout import SheetBundle
+from paperart.clicker.layout import build_sheets as build_clicker_sheets
+from paperart.clicker.spec import ClickerSpec
+from paperart.clicker.spec import load_spec as load_clicker_spec
+from paperart.clicker.validate import validate_layout as validate_clicker_layout
+from paperart.export import write_and_export_sheets
+from paperart.piano.designs import list_designs as list_piano_designs
+from paperart.piano.designs import load_design as load_piano_design
+from paperart.piano.designs.base import PianoSkin
+from paperart.piano.layout import PianoSheetBundle
+from paperart.piano.layout import build_sheets as build_piano_sheets
+from paperart.piano.spec import PianoSpec
+from paperart.piano.spec import load_spec as load_piano_spec
+from paperart.piano.validate import validate_layout as validate_piano_layout
+from paperart.presets import validate_safe_name
+from paperart.printer import default_printer_name
 
 DEFAULT_SPEC_PATH = ROOT / "specs" / "clicker" / "compact.json"
 LARGE_SPEC_PATH = ROOT / "specs" / "clicker" / "large.json"
+DEFAULT_PIANO_SPEC_PATH = ROOT / "specs" / "piano" / "standard.json"
 
-_GENERATED_PAGE_RE = re.compile(r"^page\d+(_\d+dpi)?\.(svg|png)$")
+
+def _add_common_output_args(parser: argparse.ArgumentParser, default_out: str) -> None:
+    parser.add_argument(
+        "targets",
+        nargs="*",
+        help="Design ID(s) or file paths (e.g. poc_blank, example_classic, my_bundle/variant_a).",
+    )
+    parser.add_argument(
+        "--list", action="store_true", help="List all available skins, presets, and local bundle variants."
+    )
+    parser.add_argument("--design", default=None, help="Design ID or path (alias for positional target).")
+    parser.add_argument(
+        "--out", default=None, help=f"Output directory (single target only; defaults to {default_out})."
+    )
+    parser.add_argument("--pdf", action="store_true", help="Export A4 landscape PDF via Edge.")
+    parser.add_argument("--png", action="store_true", help="Export PNG previews via Edge.")
+    parser.add_argument("--dpi", type=int, default=150, help="PNG preview DPI (default: 150).")
+    parser.add_argument("--print", dest="do_print", action="store_true", help="Send 1:1 300 DPI sheets to printer.")
+    parser.add_argument("--print-dry-run", action="store_true", help="Verify print geometry without sending paper.")
+    parser.add_argument("--printer", default=None, help=f"Target Windows printer (default: {default_printer_name()}).")
+    parser.add_argument("--print-dpi", type=int, default=300, help="Raster DPI for direct printing (default: 300).")
 
 
 def parse_args() -> argparse.Namespace:
     ap = argparse.ArgumentParser(description="Build A4 paper craft templates.")
     subparsers = ap.add_subparsers(dest="craft", required=True)
+
     clicker_ap = subparsers.add_parser("clicker", help="Build A4 paper keycap clicker templates.")
-    clicker_ap.add_argument(
-        "targets",
-        nargs="*",
-        help="Design ID(s) or file paths (e.g. poc_blank, example_classic, my_bundle/variant_a).",
-    )
-    clicker_ap.add_argument(
-        "--list", action="store_true", help="List all available skins, presets, and local bundle variants."
-    )
     spec_group = clicker_ap.add_mutually_exclusive_group()
     spec_group.add_argument(
         "--spec",
@@ -48,104 +72,16 @@ def parse_args() -> argparse.Namespace:
         action="store_true",
         help="Use the 2-page large spec (26mm keycap, specs/clicker/large.json).",
     )
-    clicker_ap.add_argument("--design", default=None, help="Design ID or path (alias for positional target).")
-    clicker_ap.add_argument(
-        "--out", default=None, help="Output directory (single target only; defaults to dist/clicker/<slug>)."
+    _add_common_output_args(clicker_ap, "dist/clicker/<slug>")
+
+    piano_ap = subparsers.add_parser("piano", help="Build A4 3-sheet 1-octave mini piano templates.")
+    piano_ap.add_argument(
+        "--spec",
+        default=None,
+        help="Path to JSON dimension spec (defaults to specs/piano/standard.json).",
     )
-    clicker_ap.add_argument("--pdf", action="store_true", help="Export A4 landscape PDF via Edge.")
-    clicker_ap.add_argument("--png", action="store_true", help="Export PNG previews via Edge.")
-    clicker_ap.add_argument("--dpi", type=int, default=150, help="PNG preview DPI (default: 150).")
-    clicker_ap.add_argument(
-        "--print", dest="do_print", action="store_true", help="Send 1:1 300 DPI sheets to printer."
-    )
-    clicker_ap.add_argument(
-        "--print-dry-run", action="store_true", help="Verify print geometry without sending paper."
-    )
-    clicker_ap.add_argument(
-        "--printer", default=None, help=f"Target Windows printer (default: {default_printer_name()})."
-    )
-    clicker_ap.add_argument(
-        "--print-dpi", type=int, default=300, help="Raster DPI for direct printing (default: 300)."
-    )
+    _add_common_output_args(piano_ap, "dist/piano/<slug>")
     return ap.parse_args()
-
-
-def _clean_previous_outputs(out_dir: Path, slug: str) -> None:
-    """Remove only previously generated artifacts matching exact patterns."""
-    if not out_dir.exists():
-        return
-    for item in out_dir.iterdir():
-        if not item.is_file():
-            continue
-        if _GENERATED_PAGE_RE.match(item.name) or item.name in (f"{slug}_a4.pdf", f"{slug}_a4.html"):
-            item.unlink()
-
-
-def _write_and_export(
-    spec: ClickerSpec,
-    skin: DesignSkin,
-    target: str,
-    slug: str,
-    sheets: SheetBundle,
-    args: argparse.Namespace,
-) -> None:
-    dist_root = (ROOT / "dist" / "clicker").resolve()
-    if args.out:
-        out_dir = Path(args.out).resolve()
-    else:
-        out_dir = (dist_root / slug).resolve()
-        if dist_root not in out_dir.parents:
-            raise ValueError(f"Output directory escapes dist/clicker/: {out_dir}")
-    out_dir.mkdir(parents=True, exist_ok=True)
-    _clean_previous_outputs(out_dir, slug)
-
-    for idx, svg_text in enumerate(sheets.pages_svg, start=1):
-        (out_dir / f"page{idx}.svg").write_text(svg_text, encoding="utf-8")
-
-    html_path = out_dir / f"{slug}_a4.html"
-    html_path.write_text(
-        build_print_html(spec.page, f"{skin.title} (A4 1:1)", sheets.pages_svg),
-        encoding="utf-8",
-    )
-
-    print(f"OK: {target} -> {slug} ({spec.name}, {len(sheets.pages_svg)} page(s))")
-    print(f"  Base net : {spec.base.net_width_mm:g} x {spec.base.net_height_mm:g} mm")
-    print(
-        f"  Keycap   : {spec.keycap.width_mm:g} x {spec.keycap.width_mm:g} x {spec.keycap.height_mm:g} mm "
-        f"(hole {spec.base.hole_mm:g} mm, clearance {spec.clearance_per_side_mm:g} mm/side)"
-    )
-    print(
-        f"  Spring   : {spec.spring.width_mm:g} x {spec.spring.length_mm:g} mm ({spec.spring.cells} cells x 8 strips)"
-    )
-    print(f"  SVG/HTML : {out_dir}")
-
-    if args.pdf:
-        pdf_path = out_dir / f"{slug}_a4.pdf"
-        render_pdf(html_path, pdf_path)
-        print(f"  PDF      : {pdf_path}")
-
-    if args.png:
-        png_paths: list[Path] = []
-        for idx, svg_text in enumerate(sheets.pages_svg, start=1):
-            p = out_dir / f"page{idx}.png"
-            render_png(spec.page, svg_text, p, dpi=args.dpi)
-            png_paths.append(p)
-        print(f"  PNG      : {', '.join(str(p) for p in png_paths)}")
-
-    if args.do_print or args.print_dry_run:
-        print_paths: list[Path] = []
-        for idx, svg_text in enumerate(sheets.pages_svg, start=1):
-            p = out_dir / f"page{idx}_{args.print_dpi}dpi.png"
-            render_png(spec.page, svg_text, p, dpi=args.print_dpi)
-            print_paths.append(p)
-        out = print_pages(
-            spec.page,
-            print_paths,
-            printer_name=args.printer,
-            dry_run=args.print_dry_run and not args.do_print,
-            job_name=f"PaperArt clicker {slug} ({spec.name})",
-        )
-        print(f"  PRINT    : {out}")
 
 
 def _resolve_spec_path(args: argparse.Namespace) -> Path:
@@ -163,10 +99,18 @@ def _resolve_output_slug(raw_slug: str, spec_path: Path) -> str:
     return slug
 
 
-def main() -> int:
-    args = parse_args()
+def _resolve_out_dir(dist_root: Path, slug: str, out_arg: str | None, label: str) -> Path:
+    if out_arg:
+        return Path(out_arg).resolve()
+    out_dir = (dist_root / slug).resolve()
+    if dist_root not in out_dir.parents:
+        raise ValueError(f"Output directory escapes {label}: {out_dir}")
+    return out_dir
+
+
+def _run_clicker(args: argparse.Namespace) -> int:
     if args.list:
-        for name in list_designs():
+        for name in list_clicker_designs():
             print(name)
         return 0
 
@@ -179,13 +123,12 @@ def main() -> int:
         print("[ERROR] --out cannot be combined with multiple targets.", file=sys.stderr)
         return 1
 
-    # Preflight every target before writing files or sending any print job.
     prepared: list[tuple[ClickerSpec, DesignSkin, str, str, SheetBundle]] = []
     seen_slugs: dict[str, str] = {}
     spec_path = _resolve_spec_path(args)
-    spec = load_spec(spec_path)
+    spec = load_clicker_spec(spec_path)
     for target in targets:
-        skin = load_design(target)
+        skin = load_clicker_design(target)
         slug = _resolve_output_slug(getattr(skin, "output_slug", skin.name), spec_path)
         if slug in seen_slugs:
             print(
@@ -193,8 +136,8 @@ def main() -> int:
             )
             return 1
         seen_slugs[slug] = target
-        sheets = build_sheets(spec, skin)
-        report = validate_layout(
+        sheets = build_clicker_sheets(spec, skin)
+        report = validate_clicker_layout(
             spec,
             sheets.base_net,
             sheets.keycaps,
@@ -211,9 +154,143 @@ def main() -> int:
             return 1
         prepared.append((spec, skin, target, slug, sheets))
 
+    dist_root = (ROOT / "dist" / "clicker").resolve()
     for spec, skin, target, slug, sheets in prepared:
-        _write_and_export(spec, skin, target, slug, sheets, args)
+        out_dir = _resolve_out_dir(dist_root, slug, args.out, "dist/clicker/")
+        result = write_and_export_sheets(
+            spec.page,
+            f"{skin.title} (A4 1:1)",
+            slug,
+            f"PaperArt clicker {slug} ({spec.name})",
+            sheets.pages_svg,
+            out_dir,
+            pdf=args.pdf,
+            png=args.png,
+            dpi=args.dpi,
+            do_print=args.do_print,
+            print_dry_run=args.print_dry_run,
+            printer=args.printer,
+            print_dpi=args.print_dpi,
+        )
+        print(f"OK: {target} -> {slug} ({spec.name}, {len(sheets.pages_svg)} page(s))")
+        print(f"  Base net : {spec.base.net_width_mm:g} x {spec.base.net_height_mm:g} mm")
+        print(
+            f"  Keycap   : {spec.keycap.width_mm:g} x {spec.keycap.width_mm:g} x {spec.keycap.height_mm:g} mm "
+            f"(hole {spec.base.hole_mm:g} mm, clearance {spec.clearance_per_side_mm:g} mm/side)"
+        )
+        print(
+            f"  Spring   : {spec.spring.width_mm:g} x {spec.spring.length_mm:g} mm ({spec.spring.cells} cells x 8 strips)"
+        )
+        print(f"  SVG/HTML : {result.out_dir}")
+        if result.pdf_path is not None:
+            print(f"  PDF      : {result.pdf_path}")
+        if result.png_paths:
+            print(f"  PNG      : {', '.join(str(p) for p in result.png_paths)}")
+        if result.print_output is not None:
+            print(f"  PRINT    : {result.print_output}")
     return 0
+
+
+def _run_piano(args: argparse.Namespace) -> int:
+    if args.list:
+        for name in list_piano_designs():
+            print(name)
+        return 0
+
+    targets = list(args.targets)
+    if args.design:
+        targets.append(args.design)
+    if not targets:
+        targets = ["poc_blank"]
+    if args.out and len(targets) > 1:
+        print("[ERROR] --out cannot be combined with multiple targets.", file=sys.stderr)
+        return 1
+
+    prepared: list[tuple[PianoSpec, PianoSkin, str, str, PianoSheetBundle]] = []
+    seen_slugs: dict[str, str] = {}
+    spec_path = Path(args.spec) if args.spec is not None else DEFAULT_PIANO_SPEC_PATH
+    spec = load_piano_spec(spec_path)
+    for target in targets:
+        skin = load_piano_design(target)
+        slug = validate_safe_name(getattr(skin, "output_slug", skin.name), "output directory name")
+        if slug in seen_slugs:
+            print(
+                f"[ERROR] Output slug collision '{slug}' between '{seen_slugs[slug]}' and '{target}'.", file=sys.stderr
+            )
+            return 1
+        seen_slugs[slug] = target
+        sheets = build_piano_sheets(spec, skin)
+        report = validate_piano_layout(
+            spec,
+            sheets.black_keys,
+            sheets.white_keys,
+            sheets.keel_ribs,
+            sheets.tray,
+            sheets.rear_box,
+            sheets.front_rail,
+            sheets.header_box,
+            sheets.black_springs,
+            sheets.white_springs,
+            p1_reserved=sheets.p1_reserved,
+            p2_reserved=sheets.p2_reserved,
+            p3_reserved=sheets.p3_reserved,
+            bleed=sheets.bleed_mm,
+        )
+        for w in report.warnings:
+            print(f"[WARN] ({target}) {w}")
+        if not report.ok:
+            for e in report.errors:
+                print(f"[ERROR] ({target}) {e}", file=sys.stderr)
+            return 1
+        prepared.append((spec, skin, target, slug, sheets))
+
+    dist_root = (ROOT / "dist" / "piano").resolve()
+    for spec, skin, target, slug, sheets in prepared:
+        out_dir = _resolve_out_dir(dist_root, slug, args.out, "dist/piano/")
+        result = write_and_export_sheets(
+            spec.page,
+            f"{skin.title} (A4 1:1)",
+            slug,
+            f"PaperArt piano {slug} ({spec.name})",
+            sheets.pages_svg,
+            out_dir,
+            pdf=args.pdf,
+            png=args.png,
+            dpi=args.dpi,
+            do_print=args.do_print,
+            print_dry_run=args.print_dry_run,
+            printer=args.printer,
+            print_dpi=args.print_dpi,
+        )
+        print(f"OK: {target} -> {slug} ({spec.name}, {len(sheets.pages_svg)} page(s))")
+        print(
+            f"  Keyboard : {spec.keyboard.keyboard_width_mm:g} mm wide "
+            f"(pitch {spec.keyboard.white_pitch_mm:g} mm, travel {spec.keyboard.travel_mm:g} mm)"
+        )
+        print(
+            f"  Tray     : {spec.tray_inner_width_mm:g} x {spec.tray_depth_mm:g} mm (box {spec.housing.box_width_mm:g} mm)"
+        )
+        print(
+            f"  Springs  : black {spec.spring.black_cells}x{spec.spring.black_cell_pitch_mm:g}mm (x5), "
+            f"white {spec.spring.white_cells}x{spec.spring.white_cell_pitch_mm:g}mm (x7)"
+        )
+        print(f"  SVG/HTML : {result.out_dir}")
+        if result.pdf_path is not None:
+            print(f"  PDF      : {result.pdf_path}")
+        if result.png_paths:
+            print(f"  PNG      : {', '.join(str(p) for p in result.png_paths)}")
+        if result.print_output is not None:
+            print(f"  PRINT    : {result.print_output}")
+    return 0
+
+
+def main() -> int:
+    args = parse_args()
+    if args.craft == "clicker":
+        return _run_clicker(args)
+    if args.craft == "piano":
+        return _run_piano(args)
+    raise ValueError(f"Unsupported craft: {args.craft}")
 
 
 if __name__ == "__main__":

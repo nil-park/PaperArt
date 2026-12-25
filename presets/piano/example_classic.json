@@ -1,0 +1,43 @@
+{
+  "name": "example_classic",
+  "title": "1-Octave Mini Piano Classic",
+  "style": {
+    "cut_color": "#222222",
+    "fold_color": "#555555",
+    "guide_color": "#888888",
+    "hatch_color": "#c4c4c4",
+    "text_color": "#222222",
+    "muted_text_color": "#555555",
+    "show_guides_on_art": false,
+    "bleed_mm": 0.5
+  },
+  "white_key": {
+    "top": { "type": "solid", "color": "#fcfaf5" },
+    "front": { "type": "solid", "color": "#f3efe6" },
+    "wall": { "type": "solid", "color": "#eae4d8" }
+  },
+  "black_key": {
+    "default": { "type": "solid", "color": "#3c4352" },
+    "top": { "type": "solid", "color": "#2f3542" }
+  },
+  "tray": {
+    "floor": { "type": "solid", "color": "#efe6d8" },
+    "wall": { "type": "solid", "color": "#d8c7a8" }
+  },
+  "boxes": {
+    "rear_box": {
+      "default": { "type": "solid", "color": "#c7d3dd" }
+    },
+    "front_rail": {
+      "default": { "type": "solid", "color": "#d66853" }
+    },
+    "header_box": {
+      "default": { "type": "solid", "color": "#5c7a89" },
+      "top": { "type": "solid", "color": "#4f6d7a" }
+    }
+  },
+  "spring": {
+    "black": { "type": "solid", "color": "#e9edf2" },
+    "white": { "type": "solid", "color": "#f5f1e8" }
+  }
+}
