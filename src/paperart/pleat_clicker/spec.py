@@ -106,6 +106,12 @@ class PrintSpec:
 
 
 @dataclass(frozen=True)
+class WallWingSpec:
+    anchor_height_mm: float
+    bottom_hole_mm: float
+
+
+@dataclass(frozen=True)
 class PleatClickerSpec:
     name: str
     description: str
@@ -116,6 +122,7 @@ class PleatClickerSpec:
     print: PrintSpec
     stiffener: StiffenerSpec | None = None
     spring: PleatSpringSpec | None = None
+    wall_wing: WallWingSpec | None = None
 
     @property
     def clearance_per_side_mm(self) -> float:
@@ -133,11 +140,39 @@ class PleatClickerSpec:
     def pressed_shoulder_height_mm(self) -> float:
         return self.keycap.rest_shoulder_height_mm - self.keycap.travel_mm
 
+    @property
+    def wall_wing_natural_stop_mm(self) -> float | None:
+        if self.wall_wing is None:
+            return None
+        wing_len = self.keycap.max_shoulder_height_mm
+        pocket = self.pocket_width_mm
+        if wing_len <= pocket:
+            return None
+        return self.wall_wing.anchor_height_mm + math.sqrt(wing_len**2 - pocket**2)
+
+    def wall_wing_knee_pos_mm(self, shoulder_height_mm: float) -> tuple[float, float] | None:
+        if self.wall_wing is None:
+            return None
+        seg = self.keycap.pleat_segment_mm
+        pocket = self.pocket_width_mm
+        dy = shoulder_height_mm - self.wall_wing.anchor_height_mm
+        dist = math.hypot(pocket, dy)
+        half = dist / 2.0
+        if dist == 0.0 or half >= seg:
+            return None
+        h = math.sqrt(seg**2 - half**2)
+        hw = self.housing.width_mm / 2.0
+        kw = self.keycap.width_mm / 2.0
+        kx = (hw + kw) / 2.0 + h * (dy / dist)
+        ky = (self.wall_wing.anchor_height_mm + shoulder_height_mm) / 2.0 + h * (pocket / dist)
+        return (kx, ky)
+
 
 def load_spec(path: str | Path) -> PleatClickerSpec:
     data = json.loads(Path(path).read_text(encoding="utf-8"))
     stiffener_raw = data.get("stiffener")
     spring_raw = data.get("spring")
+    wall_wing_raw = data.get("wall_wing")
     return PleatClickerSpec(
         name=data["name"],
         description=data.get("description", ""),
@@ -148,4 +183,5 @@ def load_spec(path: str | Path) -> PleatClickerSpec:
         print=PrintSpec(**data["print"]),
         stiffener=StiffenerSpec(**stiffener_raw) if stiffener_raw is not None else None,
         spring=PleatSpringSpec(**spring_raw) if spring_raw is not None else None,
+        wall_wing=WallWingSpec(**wall_wing_raw) if wall_wing_raw is not None else None,
     )

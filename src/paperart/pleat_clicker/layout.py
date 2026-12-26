@@ -34,6 +34,11 @@ _SP_LEGEND_Y = 178.5
 _SP_H_RULER_POS = (210.0, 189.0)
 _SP_V_RULER_POS = (280.0, 140.0)
 
+_WW_DIAG_BOX: BBox = (196.0, 134.0, 271.0, 174.0)
+_WW_LEGEND_POS = (13.0, 141.0)
+_WW_H_RULER_POS = (210.0, 184.0)
+_WW_V_RULER_POS = (280.0, 144.0)
+
 
 @dataclass(frozen=True)
 class PleatSheetBundle:
@@ -82,6 +87,9 @@ def _make_css(style: ThemeStyle, spec: PleatClickerSpec) -> str:
         f"      .pin-halo    {{ fill: none; stroke: #ffffff; stroke-width: 0.75; stroke-linecap: round; opacity: 0.90; }}\n"
         f"      .pin-cross   {{ fill: none; stroke: #111111; stroke-width: 0.26; stroke-linecap: round; }}\n"
         f"      .glue        {{ fill: url(#glueHatch); stroke: none; }}\n"
+        f"      .diag-wing   {{ fill: none; stroke: #2563eb; stroke-width: 0.48; stroke-linejoin: round; stroke-linecap: round; }}\n"
+        f"      .diag-tape   {{ fill: none; stroke: #d97706; stroke-width: 0.85; stroke-linejoin: round; stroke-linecap: round; }}\n"
+        f"      .diag-glue   {{ fill: #f2c6d8; stroke: #9d4e6d; stroke-width: 0.22; }}\n"
         f"      .hole-clear  {{ fill: #ffffff; stroke: none; }}\n"
         f"      .title {{ font-family: {font}; font-size: 3.2px; font-weight: 700; fill: {style.text_color}; }}\n"
         f"      .label {{ font-family: {font}; font-size: 2.25px; font-weight: 700; fill: #222222; text-anchor: middle; dominant-baseline: central; }}\n"
@@ -105,6 +113,35 @@ def _draw_pin_cross(cx: float, cy: float, half: float = 1.6) -> list[str]:
     ]
 
 
+def _collect_panel_and_tab_clips(
+    keycap: PleatKeycapNet,
+    housing: PleatHousingNet,
+) -> tuple[
+    list[tuple[str, PanelPlacement]],
+    dict[tuple[str, int | None, str | None], str],
+    list[tuple[str, tuple[tuple[float, float], ...]]],
+    dict[str, str],
+]:
+    all_panels: list[tuple[str, PanelPlacement]] = []
+    clip_map: dict[tuple[str, int | None, str | None], str] = {}
+    for idx, p in enumerate(keycap.panels):
+        cid = f"kc-clip-{idx}"
+        all_panels.append((cid, p))
+        clip_map[(p.part, p.index, p.side)] = cid
+    for idx, p in enumerate(housing.panels):
+        cid = f"hs-clip-{idx}"
+        all_panels.append((cid, p))
+        clip_map[(p.part, p.index, p.side)] = cid
+
+    tab_clips: list[tuple[str, tuple[tuple[float, float], ...]]] = []
+    tab_clip_map: dict[str, str] = {}
+    for idx, t in enumerate(housing.tabs):
+        cid = f"hs-tab-clip-{idx}"
+        tab_clips.append((cid, t.points))
+        tab_clip_map[t.code] = cid
+    return all_panels, clip_map, tab_clips, tab_clip_map
+
+
 def _render_keycap_layer(
     kc: PleatKeycapNet,
     skin: PleatClickerSkin,
@@ -114,6 +151,7 @@ def _render_keycap_layer(
     origin_y: float = _KEYCAP_ORIGIN[1],
     caption_offset: float = 4.0,
     force_tab_labels: bool = False,
+    caption_text: str = "키캡과 주름 다리 4개",
 ) -> str:
     art: list[str] = []
     for p in kc.panels:
@@ -142,7 +180,7 @@ def _render_keycap_layer(
     if style.show_guides_on_art or force_tab_labels:
         for t in kc.tabs:
             guides.append(text(t.label_pos[0], t.label_pos[1], t.label, "tiny"))
-    caption = text(kc.top_x + kc.top_size / 2.0, origin_y - caption_offset, "키캡과 주름 다리 4개", "label")
+    caption = text(kc.top_x + kc.top_size / 2.0, origin_y - caption_offset, caption_text, "label")
     return group([*art, *tabs_bg, *lines, *guides, caption], gid="pleat-keycap")
 
 
@@ -208,42 +246,91 @@ def _render_housing_layer(
         hs.hole_size - 2.0 * inset,
         "hole-clear",
     )
+    bottom_hole_elems: list[str] = []
+    bottom_hole_cut: list[str] = []
+    if hs.bottom_hole_size > 0.0:
+        b_inset = min(bleed, hs.bottom_hole_size * 0.25)
+        bottom_hole_elems.append(
+            rect(
+                hs.bottom_hole_x + b_inset,
+                hs.bottom_hole_y + b_inset,
+                hs.bottom_hole_size - 2.0 * b_inset,
+                hs.bottom_hole_size - 2.0 * b_inset,
+                "hole-clear",
+            )
+        )
+        bottom_hole_cut.extend(
+            stroke_rect(hs.bottom_hole_x, hs.bottom_hole_y, hs.bottom_hole_size, hs.bottom_hole_size, "cut")
+        )
 
     lines: list[str] = []
     for a, b in hs.fold_segments:
         lines.extend(stroke_line(a[0], a[1], b[0], b[1], "fold"))
     lines.extend(stroke_rect(hs.hole_x, hs.hole_y, hs.hole_size, hs.hole_size, "cut"))
+    lines.extend(bottom_hole_cut)
     lines.extend(stroke_path(path_d(hs.outer_contour, closed=True), "cut"))
 
-    # Always draw the 4 pin-prick corner crosses on the outer floor so users can transfer them inside.
-    gx0 = hs.guide_center[0] - hs.guide_size / 2.0
-    gy0 = hs.guide_center[1] - hs.guide_size / 2.0
-    gx1 = gx0 + hs.guide_size
-    gy1 = gy0 + hs.guide_size
     pins: list[str] = []
-    for cx, cy in ((gx0, gy0), (gx1, gy0), (gx0, gy1), (gx1, gy1)):
-        pins.extend(_draw_pin_cross(cx, cy))
-
     guides: list[str] = []
-    if style.show_guides_on_art:
-        guides.append(rect(gx0, gy0, hs.guide_size, hs.guide_size, "guide"))
+    if spec.wall_wing is not None:
+        # Only 2 small outer-wall marks per wall (8 total) to minimize visible marks on finished sides.
+        for mx, my in hs.wall_pin_marks:
+            pins.extend(_draw_pin_cross(mx, my, half=0.8))
+        # W1..W4 edge labels sit on the bottom rim aligned with each wall hinge.
+        rim_off = (hs.size - hs.bottom_hole_size) / 4.0
+        bcx, bcy = hs.guide_center
         guides.append(
             text(
-                hs.guide_center[0],
-                hs.guide_center[1],
-                f"키캡 부착 위치 ({hs.guide_size:g}×{hs.guide_size:g})",
-                "tiny",
+                hs.bottom_x + rim_off,
+                bcy,
+                "W1(뒷)",
+                "tiny-halo",
+                transform=f"rotate(-90 {fmt(hs.bottom_x + rim_off)} {fmt(bcy)})",
             )
         )
-        guides.append(text(hs.guide_center[0], hs.guide_center[1] + 4.0, "십자 4곳 바늘 표시", "tiny"))
+        guides.append(text(bcx, hs.bottom_y + hs.size - rim_off, "W2(오른)", "tiny-halo"))
+        guides.append(
+            text(
+                hs.bottom_x + hs.size - rim_off,
+                bcy,
+                "W3(앞)",
+                "tiny-halo",
+                transform=f"rotate(90 {fmt(hs.bottom_x + hs.size - rim_off)} {fmt(bcy)})",
+            )
+        )
+        guides.append(text(bcx, hs.bottom_y + rim_off, "W4(왼)", "tiny-halo"))
+        guides.append(text(bcx, bcy - 1.6, "바닥 구멍", "tiny"))
+        guides.append(text(bcx, bcy + 1.8, "(조립·복구용)", "tiny"))
+    else:
+        # Always draw the 4 pin-prick corner crosses on the outer floor so users can transfer them inside.
+        gx0 = hs.guide_center[0] - hs.guide_size / 2.0
+        gy0 = hs.guide_center[1] - hs.guide_size / 2.0
+        gx1 = gx0 + hs.guide_size
+        gy1 = gy0 + hs.guide_size
+        for cx, cy in ((gx0, gy0), (gx1, gy0), (gx0, gy1), (gx1, gy1)):
+            pins.extend(_draw_pin_cross(cx, cy))
+
+        if style.show_guides_on_art:
+            guides.append(rect(gx0, gy0, hs.guide_size, hs.guide_size, "guide"))
+            guides.append(
+                text(
+                    hs.guide_center[0],
+                    hs.guide_center[1],
+                    f"키캡 부착 위치 ({hs.guide_size:g}×{hs.guide_size:g})",
+                    "tiny",
+                )
+            )
+            guides.append(text(hs.guide_center[0], hs.guide_center[1] + 4.0, "십자 4곳 바늘 표시", "tiny"))
+        else:
+            guides.append(text(hs.guide_center[0], hs.guide_center[1], "십자 4곳→바늘로 안쪽 표시", "tiny-halo"))
+
+    if style.show_guides_on_art:
         for t in hs.tabs:
             lbl = f"{t.label} (뒷면)" if t.code in ("L-W", "L-E") else f"{t.label}(뒷)"
             guides.append(text(t.label_pos[0], t.label_pos[1], lbl, "tiny"))
-    else:
-        guides.append(text(hs.guide_center[0], hs.guide_center[1], "십자 4곳→바늘로 안쪽 표시", "tiny-halo"))
 
     caption = text(hs.bottom_x + hs.size / 2.0, origin_y - caption_offset, "하우징 (1조각 접기식)", "label")
-    return group([*art, *tabs_bg, hole_mask, *lines, *pins, *guides, caption], gid="pleat-housing")
+    return group([*art, *tabs_bg, hole_mask, *bottom_hole_elems, *lines, *pins, *guides, caption], gid="pleat-housing")
 
 
 def _render_stiffeners_layer(pads: tuple[StiffenerPadNet, ...]) -> str:
@@ -471,33 +558,170 @@ def _draw_spring_legend_and_steps(x: float, y: float, spec: PleatClickerSpec) ->
     return group(items, gid="legend-and-steps")
 
 
+def _draw_wall_wing_diagram(x: float, y: float, w: float, h: float, spec: PleatClickerSpec) -> str:
+    ww = spec.wall_wing
+    if ww is None:
+        return ""
+    k = spec.keycap
+    hs = spec.housing
+    scale = 0.78
+    cx = x + w / 2.0
+    floor_y = y + h - 7.0
+
+    def px(mm: float) -> float:
+        return cx + mm * scale
+
+    def py(mm: float) -> float:
+        return floor_y - mm * scale
+
+    hw = hs.width_mm / 2.0
+    hh = hs.height_mm
+    hole_half = hs.hole_mm / 2.0
+    kw = k.width_mm / 2.0
+    sh_y = k.rest_shoulder_height_mm
+    top_y = sh_y + k.upper_wall_mm
+    ay = ww.anchor_height_mm
+    glue_bottom = ay - k.floor_tab_depth_mm
+    seg = k.pleat_segment_mm
+    knee = spec.wall_wing_knee_pos_mm(sh_y)
+    if knee is None:
+        return ""
+    kx, ky = knee
+
+    items: list[str] = [
+        rect(x, y, w, h, "guide"),
+        text(cx, y + 3.0, "옆면 단면도 (파란 실선=날개 · 주황=테이프 · 분홍=풀칠)", "tiny"),
+    ]
+    # Housing outline with centered bottom access hole gap
+    hx_l, hx_r = px(-hw), px(hw)
+    hy_t, hy_b = py(hh), py(0.0)
+    bh = ww.bottom_hole_mm / 2.0
+    items.append(
+        f'<path d="{path_d(((px(-hole_half), hy_t), (hx_l, hy_t), (hx_l, hy_b)), closed=False)}" class="cut"/>'
+    )
+    items.append(
+        f'<path d="{path_d(((px(hole_half), hy_t), (hx_r, hy_t), (hx_r, hy_b)), closed=False)}" class="cut"/>'
+    )
+    items.append(line(hx_l, hy_b, px(-bh), hy_b, "cut"))
+    items.append(line(px(bh), hy_b, hx_r, hy_b, "cut"))
+    items.append(line(px(-bh), hy_b, px(bh), hy_b, "guide"))
+    items.append(text(cx, hy_b + 3.0, f"바닥 구멍 {ww.bottom_hole_mm:g}mm", "tiny"))
+
+    # Solid pink glue strips on both inner walls (legible even at narrow width)
+    glue_w = 1.6
+    items.append(rect(hx_l + 0.3, py(ay), glue_w, py(glue_bottom) - py(ay), "diag-glue"))
+    items.append(rect(hx_r - 0.3 - glue_w, py(ay), glue_w, py(glue_bottom) - py(ay), "diag-glue"))
+
+    # Keycap + upward-Λ wing polyline (dedicated solid style so it is not read as a fold line)
+    l_ax, r_ax = hx_l + 2.0, hx_r - 2.0
+    wing_pts = (
+        (l_ax, py(glue_bottom)),
+        (l_ax, py(ay)),
+        (px(-kx), py(ky)),
+        (px(-kw), py(sh_y)),
+        (px(-kw), py(top_y)),
+        (px(kw), py(top_y)),
+        (px(kw), py(sh_y)),
+        (px(kx), py(ky)),
+        (r_ax, py(ay)),
+        (r_ax, py(glue_bottom)),
+    )
+    items.append(f'<path d="{path_d(wing_pts, closed=False)}" class="diag-wing"/>')
+    # Tape indicator above both Λ knee ridges (dedicated amber highlight)
+    for sgn in (-1.0, 1.0):
+        t_x1 = px(sgn * (kx + (hw - kx) * 0.55))
+        t_y1 = py(ky + (ay - ky) * 0.55 + 0.9)
+        t_xm = px(sgn * kx)
+        t_ym = py(ky + 0.9)
+        t_x2 = px(sgn * (kx + (kw - kx) * 0.55))
+        t_y2 = py(ky + (sh_y - ky) * 0.55 + 0.9)
+        items.append(
+            f'<path d="{path_d(((t_x1, t_y1), (t_xm, t_ym), (t_x2, t_y2)), closed=False)}" class="diag-tape"/>'
+        )
+
+    items.append(text(cx, py(sh_y + k.upper_wall_mm / 2.0), f"{k.width_mm:g}×{k.upper_wall_mm:g}", "tiny"))
+    items.append(text(px(-hw) - 5.2, py((ay + glue_bottom) / 2.0), f"풀칠{k.floor_tab_depth_mm:g}", "tiny"))
+    items.append(text(px(-hw) - 5.2, py(glue_bottom / 2.0), f"여유{glue_bottom:g}", "tiny"))
+    items.append(text(px(hw) + 5.2, py(ay), f"높이{ay:g}", "tiny"))
+    items.append(text(cx, py(ay / 2.0), f"날개 {seg:g}+{seg:g}mm", "tiny"))
+    # Leader callout outside the right housing wall so "테이프" never touches wall lines.
+    items.append(
+        f'<path d="{path_d(((px(kx), py(ky + 1.2)), (px(hw) + 2.0, py(16.5))), closed=False)}" class="guide"/>'
+    )
+    items.append(text(px(hw) + 6.0, py(16.5), "테이프", "tiny"))
+    return group(items, gid="wall-wing-diagram")
+
+
+def _draw_wall_wing_legend_and_steps(x: float, y: float, spec: PleatClickerSpec) -> str:
+    ww = spec.wall_wing
+    assert ww is not None
+    k = spec.keycap
+    floor_gap = ww.anchor_height_mm - k.floor_tab_depth_mm
+    hole_step = (
+        f"뚜껑({spec.housing.hole_mm:g}×{spec.housing.hole_mm:g})과 "
+        f"바닥({ww.bottom_hole_mm:g}×{ww.bottom_hole_mm:g}) 구멍"
+    )
+    items: list[str] = [
+        line(x, y, x + 8.0, y, "cut"),
+        text(x + 9.5, y + 0.6, "실선: 자르는 선", "small"),
+        line(x + 33, y, x + 41.0, y, "fold"),
+        text(x + 42.5, y + 0.6, "점선: 산접기(인쇄면 바깥)", "small"),
+        line(x + 79, y, x + 87.0, y, "valley"),
+        text(x + 88.5, y + 0.6, "일점쇄선: 골접기(인쇄면 안쪽)", "small"),
+        rect(x + 132, y - 1.4, 8.0, 2.8, "glue"),
+        rect(x + 132, y - 1.4, 8.0, 2.8, "guide"),
+        text(x + 142.0, y + 0.6, "빗금: 풀칠 면(빗금 쪽)", "small"),
+        text(x, y + 6.2, f"1. 모든 접는 선을 눌러 자국을 낸 뒤 바깥선과 {hole_step}을 오립니다.", "small"),
+        text(x, y + 11.4, "2. 키캡 K 탭 4개를 안쪽에 붙여 상자를 만들고, 날개 4개를 접습니다.", "small"),
+        text(x, y + 16.0, "   (어깨=골접기, 무릎 Λ=산접기, 끝 벽 탭=산접기)", "small"),
+        text(x, y + 21.2, "3. 날개를 Λ로 접은 채 무릎 윗면 양쪽 약 6mm씩만 테이프를 붙입니다.", "small"),
+        text(x, y + 25.8, "   (어깨와 벽 접는 선 위에는 붙이지 않기 · 솜 없이 테이프 탄성 사용)", "small"),
+        text(
+            x,
+            y + 31.0,
+            f"4. 외벽 4면의 십자 2곳씩(8곳)을 바늘로 찔러 안쪽에 높이 {ww.anchor_height_mm:g}mm 선을 긋고,",
+            "small",
+        ),
+        text(
+            x,
+            y + 35.6,
+            f"   그 아래 {k.floor_tab_depth_mm:g}mm 구간을 표시합니다(바닥에서 {floor_gap:g}mm 위).",
+            "small",
+        ),
+        text(
+            x,
+            y + 40.8,
+            "5. 모서리 탭을 붙이기 전 벽을 하나씩 기울여 W1~W4 빗금 면을 표시선에 붙입니다.",
+            "small",
+        ),
+        text(
+            x,
+            y + 46.0,
+            "6. 모서리 탭 뒷면 풀칠 후 바깥에 붙이고, 키캡을 누른 채 뚜껑 날개를 바깥면에 붙입니다.",
+            "small",
+        ),
+        text(
+            x,
+            y + 50.6,
+            "   (탭을 붙일 때 바닥 구멍으로 안쪽을 받치고, 키캡이 너무 깊이 눌려 걸리면 구멍으로 밀어 올립니다.)",
+            "small",
+        ),
+    ]
+    return group(items, gid="legend-and-steps")
+
+
 def build_sheets(spec: PleatClickerSpec, skin: PleatClickerSkin) -> PleatSheetBundle:
     style = skin.style()
     bleed = spec.print.bleed_mm if style.bleed_mm is None else style.bleed_mm
 
+    if spec.wall_wing is not None:
+        return _build_wall_wing_sheets(spec, skin, style, bleed)
     if spec.spring is not None or spec.stiffener is not None:
         return _build_spring_sheets(spec, skin, style, bleed)
 
     keycap = build_pleat_keycap_net(spec, _KEYCAP_ORIGIN[0], _KEYCAP_ORIGIN[1], bleed=bleed)
     housing = build_pleat_housing_net(spec, _HOUSING_ORIGIN[0], _HOUSING_ORIGIN[1], bleed=bleed)
-
-    all_panels: list[tuple[str, PanelPlacement]] = []
-    clip_map: dict[tuple[str, int | None, str | None], str] = {}
-    for idx, p in enumerate(keycap.panels):
-        cid = f"kc-clip-{idx}"
-        all_panels.append((cid, p))
-        clip_map[(p.part, p.index, p.side)] = cid
-    for idx, p in enumerate(housing.panels):
-        cid = f"hs-clip-{idx}"
-        all_panels.append((cid, p))
-        clip_map[(p.part, p.index, p.side)] = cid
-
-    tab_clips: list[tuple[str, tuple[tuple[float, float], ...]]] = []
-    tab_clip_map: dict[str, str] = {}
-    for idx, t in enumerate(housing.tabs):
-        cid = f"hs-tab-clip-{idx}"
-        tab_clips.append((cid, t.points))
-        tab_clip_map[t.code] = cid
+    all_panels, clip_map, tab_clips, tab_clip_map = _collect_panel_and_tab_clips(keycap, housing)
 
     header = group(
         [
@@ -559,24 +783,7 @@ def _build_spring_sheets(
     housing = build_pleat_housing_net(spec, _SP_HOUSING_ORIGIN[0], _SP_HOUSING_ORIGIN[1], bleed=bleed)
     stiffeners = build_stiffener_pads(spec, _SP_KEYCAP_ORIGIN[0], _SP_KEYCAP_ORIGIN[1])
     springs = build_zigzag_spring_pair(spec, _SP_SPRING_ORIGIN[0], _SP_SPRING_ORIGIN[1])
-
-    all_panels: list[tuple[str, PanelPlacement]] = []
-    clip_map: dict[tuple[str, int | None, str | None], str] = {}
-    for idx, p in enumerate(keycap.panels):
-        cid = f"kc-clip-{idx}"
-        all_panels.append((cid, p))
-        clip_map[(p.part, p.index, p.side)] = cid
-    for idx, p in enumerate(housing.panels):
-        cid = f"hs-clip-{idx}"
-        all_panels.append((cid, p))
-        clip_map[(p.part, p.index, p.side)] = cid
-
-    tab_clips: list[tuple[str, tuple[tuple[float, float], ...]]] = []
-    tab_clip_map: dict[str, str] = {}
-    for idx, t in enumerate(housing.tabs):
-        cid = f"hs-tab-clip-{idx}"
-        tab_clips.append((cid, t.points))
-        tab_clip_map[t.code] = cid
+    all_panels, clip_map, tab_clips, tab_clip_map = _collect_panel_and_tab_clips(keycap, housing)
 
     sp = spec.spring
     st = spec.stiffener
@@ -650,4 +857,78 @@ def _build_spring_sheets(
         bleed_mm=bleed,
         stiffeners=stiffeners,
         springs=springs,
+    )
+
+
+def _build_wall_wing_sheets(
+    spec: PleatClickerSpec,
+    skin: PleatClickerSkin,
+    style: ThemeStyle,
+    bleed: float,
+) -> PleatSheetBundle:
+    ww = spec.wall_wing
+    assert ww is not None
+    keycap = build_pleat_keycap_net(spec, _KEYCAP_ORIGIN[0], _KEYCAP_ORIGIN[1], bleed=bleed)
+    housing = build_pleat_housing_net(spec, _HOUSING_ORIGIN[0], _HOUSING_ORIGIN[1], bleed=bleed)
+    all_panels, clip_map, tab_clips, tab_clip_map = _collect_panel_and_tab_clips(keycap, housing)
+
+    header = group(
+        [
+            text(13.0, 14.5, f"{skin.title} — A4 1:1 (배율 100%)", "title"),
+            text(
+                13.0,
+                19.5,
+                (
+                    f"키캡 {spec.keycap.width_mm:g}×{spec.keycap.width_mm:g}mm · "
+                    f"상향 Λ 날개 {spec.keycap.pleat_segment_mm:g}×2mm · "
+                    f"높이 {ww.anchor_height_mm:g}mm 아래 풀칠 {spec.keycap.floor_tab_depth_mm:g}mm · "
+                    f"하우징 {spec.housing.width_mm:g}×{spec.housing.width_mm:g}×{spec.housing.height_mm:g}mm · "
+                    f"바닥 구멍 {ww.bottom_hole_mm:g}mm"
+                ),
+                "small",
+            ),
+        ],
+        gid="header",
+    )
+
+    ruler_len = spec.print.ruler_mm
+    dx0, dy0, dx1, dy1 = _WW_DIAG_BOX
+    reserved: tuple[tuple[str, BBox], ...] = (
+        ("header", (12.0, 10.0, 285.0, 22.0)),
+        ("wall-wing diagram", _WW_DIAG_BOX),
+        ("legend and steps", (12.0, 138.0, 192.0, 195.0)),
+        ("horizontal ruler", (_WW_H_RULER_POS[0] - 2.0, 179.0, _WW_H_RULER_POS[0] + ruler_len + 10.0, 192.0)),
+        ("vertical ruler", (275.0, _WW_V_RULER_POS[1] - 4.0, 288.0, _WW_V_RULER_POS[1] + ruler_len + 3.0)),
+    )
+
+    svg = wrap_svg(
+        spec.page.width_mm,
+        spec.page.height_mm,
+        f"{skin.title} (A4 1:1)",
+        _make_defs(style, all_panels, tab_clips),
+        [
+            header,
+            _render_keycap_layer(
+                keycap,
+                skin,
+                style,
+                bleed,
+                clip_map,
+                force_tab_labels=True,
+                caption_text="키캡과 벽면 날개 4개 (상향 Λ)",
+            ),
+            _render_housing_layer(spec, housing, skin, style, bleed, clip_map, tab_clip_map),
+            _draw_wall_wing_diagram(dx0, dy0, dx1 - dx0, dy1 - dy0, spec),
+            _draw_wall_wing_legend_and_steps(_WW_LEGEND_POS[0], _WW_LEGEND_POS[1], spec),
+            draw_ruler(_WW_H_RULER_POS[0], _WW_H_RULER_POS[1], ruler_len),
+            draw_ruler(_WW_V_RULER_POS[0], _WW_V_RULER_POS[1], ruler_len, vertical=True),
+        ],
+        _make_css(style, spec),
+    )
+    return PleatSheetBundle(
+        pages_svg=(svg,),
+        keycap=keycap,
+        housing=housing,
+        reserved=reserved,
+        bleed_mm=bleed,
     )

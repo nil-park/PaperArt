@@ -42,6 +42,7 @@ LARGE_SPEC_PATH = ROOT / "specs" / "clicker" / "large.json"
 DEFAULT_PIANO_SPEC_PATH = ROOT / "specs" / "piano" / "standard.json"
 DEFAULT_PLEAT_SPEC_PATH = ROOT / "specs" / "pleat_clicker" / "large.json"
 SPRING_PLEAT_SPEC_PATH = ROOT / "specs" / "pleat_clicker" / "large_spring.json"
+WALL_WING_PLEAT_SPEC_PATH = ROOT / "specs" / "pleat_clicker" / "large_wall_wing.json"
 
 
 def _add_common_output_args(parser: argparse.ArgumentParser, default_out: str) -> None:
@@ -103,6 +104,11 @@ def parse_args() -> argparse.Namespace:
         "--with-spring",
         action="store_true",
         help="Include 2-leg zigzag paper spring strips and 4x top stiffeners (specs/pleat_clicker/large_spring.json).",
+    )
+    pleat_spec_group.add_argument(
+        "--wall-wing",
+        action="store_true",
+        help="Use 4-side wall-glued upward-lambda wings with taped spring creases (specs/pleat_clicker/large_wall_wing.json).",
     )
     _add_common_output_args(pleat_ap, "dist/pleat_clicker/<slug>")
     return ap.parse_args()
@@ -308,6 +314,16 @@ def _run_piano(args: argparse.Namespace) -> int:
     return 0
 
 
+def _resolve_pleat_spec_path(args: argparse.Namespace) -> Path:
+    if args.wall_wing:
+        return WALL_WING_PLEAT_SPEC_PATH
+    if args.with_spring:
+        return SPRING_PLEAT_SPEC_PATH
+    if args.spec is not None:
+        return Path(args.spec)
+    return DEFAULT_PLEAT_SPEC_PATH
+
+
 def _run_pleat_clicker(args: argparse.Namespace) -> int:
     if args.list:
         for name in list_pleat_designs():
@@ -325,20 +341,17 @@ def _run_pleat_clicker(args: argparse.Namespace) -> int:
 
     prepared: list[tuple[PleatClickerSpec, PleatClickerSkin, str, str, PleatSheetBundle]] = []
     seen_slugs: dict[str, str] = {}
-    spec_path = (
-        SPRING_PLEAT_SPEC_PATH
-        if args.with_spring
-        else Path(args.spec)
-        if args.spec is not None
-        else DEFAULT_PLEAT_SPEC_PATH
-    )
+    spec_path = _resolve_pleat_spec_path(args)
     spec = load_pleat_spec(spec_path)
     for target in targets:
         skin = load_pleat_design(target)
         raw_slug = getattr(skin, "output_slug", skin.name)
         slug = validate_safe_name(raw_slug, "output directory name")
-        if spec_path.resolve() == SPRING_PLEAT_SPEC_PATH.resolve():
+        resolved_spec = spec_path.resolve()
+        if resolved_spec == SPRING_PLEAT_SPEC_PATH.resolve():
             slug = f"{slug}_spring"
+        elif resolved_spec == WALL_WING_PLEAT_SPEC_PATH.resolve():
+            slug = f"{slug}_wall_wing"
         if slug in seen_slugs:
             print(
                 f"[ERROR] Output slug collision '{slug}' between '{seen_slugs[slug]}' and '{target}'.", file=sys.stderr

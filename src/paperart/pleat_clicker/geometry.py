@@ -65,6 +65,10 @@ class PleatHousingNet:
     fold_segments: tuple[Segment, ...]
     tabs: tuple[TabPoly, ...]
     panels: tuple[PanelPlacement, ...]
+    bottom_hole_x: float = 0.0
+    bottom_hole_y: float = 0.0
+    bottom_hole_size: float = 0.0
+    wall_pin_marks: tuple[Point, ...] = ()
 
 
 def housing_floor_wall_transform(
@@ -185,34 +189,36 @@ def build_pleat_keycap_net(
         ((tx0 - u, ty0), (tx0 - u, ty1)),
     )
 
+    tab_kind = "wall" if spec.wall_wing is not None else "floor"
+    tab_prefix = "W" if spec.wall_wing is not None else "F"
     tabs: tuple[TabPoly, ...] = (
         TabPoly(
-            "F-N",
-            "floor",
+            f"{tab_prefix}-N",
+            tab_kind,
             ((tx0, origin_y + fd), (tx0 + ft, origin_y), (tx1 - ft, origin_y), (tx1, origin_y + fd)),
             (tx0 + w / 2.0, origin_y + fd / 2.0),
-            "F1",
+            f"{tab_prefix}1",
         ),
         TabPoly(
-            "F-E",
-            "floor",
+            f"{tab_prefix}-E",
+            tab_kind,
             ((tx1 + u + 2.0 * p, ty0), (tx1 + arm, ty0 + ft), (tx1 + arm, ty1 - ft), (tx1 + u + 2.0 * p, ty1)),
             (tx1 + u + 2.0 * p + fd / 2.0, ty0 + w / 2.0),
-            "F2",
+            f"{tab_prefix}2",
         ),
         TabPoly(
-            "F-S",
-            "floor",
+            f"{tab_prefix}-S",
+            tab_kind,
             ((tx1, ty1 + u + 2.0 * p), (tx1 - ft, ty1 + arm), (tx0 + ft, ty1 + arm), (tx0, ty1 + u + 2.0 * p)),
             (tx0 + w / 2.0, ty1 + u + 2.0 * p + fd / 2.0),
-            "F3",
+            f"{tab_prefix}3",
         ),
         TabPoly(
-            "F-W",
-            "floor",
+            f"{tab_prefix}-W",
+            tab_kind,
             ((tx0 - u - 2.0 * p, ty1), (origin_x, ty1 - ft), (origin_x, ty0 + ft), (tx0 - u - 2.0 * p, ty0)),
             (origin_x + fd / 2.0, ty0 + w / 2.0),
-            "F4",
+            f"{tab_prefix}4",
         ),
         TabPoly(
             "K-N",
@@ -537,6 +543,37 @@ def build_pleat_housing_net(
         ),
     )
 
+    bottom_hole_size = 0.0
+    bottom_hole_x = 0.0
+    bottom_hole_y = 0.0
+    wall_pin_marks: list[Point] = []
+    if spec.wall_wing is not None:
+        bottom_hole_size = spec.wall_wing.bottom_hole_mm
+        bottom_rim = (size - bottom_hole_size) / 2.0
+        bottom_hole_x = x3 + bottom_rim
+        bottom_hole_y = y1 + bottom_rim
+        # Two upper corner pin-prick marks per wall define the anchor hinge line inside the housing.
+        # On every wall, local y=0 is the outer lid rim and local y=height is the floor hinge.
+        ly = wh - spec.wall_wing.anchor_height_mm
+        lx0 = (size - spec.keycap.width_mm) / 2.0
+        lx1 = lx0 + spec.keycap.width_mm
+        wall_pin_marks.extend(
+            (
+                # N wall (floor hinge at x=x3, local y=wh-anchor -> x=x2+ly=x3-anchor)
+                (x2 + ly, y2 - lx0),
+                (x2 + ly, y2 - lx1),
+                # S wall (floor hinge at x=x4, local y=wh-anchor -> x=x5-ly=x4+anchor)
+                (x5 - ly, y1 + lx0),
+                (x5 - ly, y1 + lx1),
+                # W wall (floor hinge at y=y1, local y=wh-anchor -> y=y0+ly=y1-anchor)
+                (x3 + lx0, y0 + ly),
+                (x3 + lx1, y0 + ly),
+                # E wall (floor hinge at y=y2, local y=wh-anchor -> y=y3-ly=y2+anchor)
+                (x4 - lx0, y3 - ly),
+                (x4 - lx1, y3 - ly),
+            )
+        )
+
     return PleatHousingNet(
         origin_x=origin_x,
         origin_y=origin_y,
@@ -554,6 +591,10 @@ def build_pleat_housing_net(
         fold_segments=fold_segments,
         tabs=tabs,
         panels=panels,
+        bottom_hole_x=bottom_hole_x,
+        bottom_hole_y=bottom_hole_y,
+        bottom_hole_size=bottom_hole_size,
+        wall_pin_marks=tuple(wall_pin_marks),
     )
 
 

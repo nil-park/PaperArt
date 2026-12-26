@@ -21,6 +21,7 @@ from paperart.pleat_clicker.validate import validate_layout, validate_spec
 ROOT = Path(__file__).resolve().parents[1]
 LARGE_SPEC = ROOT / "specs" / "pleat_clicker" / "large.json"
 SPRING_SPEC = ROOT / "specs" / "pleat_clicker" / "large_spring.json"
+WALL_WING_SPEC = ROOT / "specs" / "pleat_clicker" / "large_wall_wing.json"
 
 _TRANSFORM_RE = re.compile(r"translate\(([-0-9.]+) ([-0-9.]+)\)(?: rotate\(([-0-9.]+)\))?")
 
@@ -326,3 +327,135 @@ def test_pleat_layout_rejects_excessive_bleed() -> None:
     sheets = build_sheets(spec, load_design("poc_blank"))
     report = validate_layout(spec, sheets.keycap, sheets.housing, reserved=sheets.reserved, bleed=10.0)
     assert not report.ok
+
+
+def test_wall_wing_spec_parity_layout_and_pin_marks() -> None:
+    cotton_raw = json.loads(LARGE_SPEC.read_text(encoding="utf-8"))
+    wing_raw = json.loads(WALL_WING_SPEC.read_text(encoding="utf-8"))
+    for key in ("page", "paper", "housing", "print"):
+        assert wing_raw[key] == cotton_raw[key], f"Mismatch on '{key}' between large.json and large_wall_wing.json"
+    allowed_keycap_diffs = {"pleat_segment_mm", "floor_tab_depth_mm", "floor_tab_taper_mm"}
+    for key in cotton_raw["keycap"]:
+        if key not in allowed_keycap_diffs:
+            assert wing_raw["keycap"][key] == cotton_raw["keycap"][key], f"Unexpected keycap diff on '{key}'"
+
+    spec = load_spec(WALL_WING_SPEC)
+    assert spec.wall_wing is not None
+    assert spec.wall_wing_natural_stop_mm == pytest.approx(18.9545, abs=1e-3)
+    peak_knee = max(
+        pos[1]
+        for step in range(101)
+        if (
+            pos := spec.wall_wing_knee_pos_mm(
+                spec.keycap.rest_shoulder_height_mm - spec.keycap.travel_mm * step / 100.0
+            )
+        )
+        is not None
+    )
+    assert peak_knee == pytest.approx(15.21, abs=0.05)
+
+    ns = {"svg": "http://www.w3.org/2000/svg"}
+    for name in list_designs():
+        sheets = build_sheets(spec, load_design(name))
+        report = validate_layout(
+            spec,
+            sheets.keycap,
+            sheets.housing,
+            reserved=sheets.reserved,
+            bleed=sheets.bleed_mm,
+        )
+        assert report.ok, f"{name} errors: {report.errors}"
+        assert len(report.warnings) == 1
+        assert "Lid swing clearance" in report.warnings[0]
+        hs = sheets.housing
+        # Centered 30x30mm bottom hole (11mm rim on all 4 sides).
+        assert hs.bottom_hole_size == pytest.approx(30.0)
+        assert hs.bottom_hole_x == pytest.approx(hs.bottom_x + 11.0)
+        assert hs.bottom_hole_y == pytest.approx(hs.bottom_y + 11.0)
+
+        svg = sheets.pages_svg[0]
+        root = ET.fromstring(svg)
+        # 8 outer-wall pin marks (2 lines each: x/y) and no floor pin crosses.
+        assert svg.count('class="pin-cross"') == 16
+        assert "십자 4곳" not in svg
+        assert "바닥 구멍" in svg
+
+        # Verify bottom hole cut rect is actually rendered at the centered hole coordinates.
+        cut_rects = [
+            r
+            for r in root.findall(".//svg:g[@id='pleat-housing']//svg:rect[@class='cut']", ns)
+            if math.isclose(float(r.attrib["x"]), hs.bottom_hole_x, abs_tol=1e-2)
+            and math.isclose(float(r.attrib["y"]), hs.bottom_hole_y, abs_tol=1e-2)
+            and math.isclose(float(r.attrib["width"]), 30.0, abs_tol=1e-2)
+            and math.isclose(float(r.attrib["height"]), 30.0, abs_tol=1e-2)
+        ]
+        assert len(cut_rects) == 1
+
+        # Verify W1..W4 edge labels sit on the correct rim sides of housing_bottom.
+        rim_labels = {
+            (t.text or ""): (float(t.attrib["x"]), float(t.attrib["y"]))
+            for t in root.findall(".//svg:g[@id='pleat-housing']//svg:text", ns)
+            if (t.text or "").startswith("W")
+        }
+        assert set(rim_labels) == {"W1(뒷)", "W2(오른)", "W3(앞)", "W4(왼)"}
+        assert rim_labels["W1(뒷)"][0] == pytest.approx(hs.bottom_x + 5.5, abs=1e-2)
+        assert rim_labels["W2(오른)"][1] == pytest.approx(hs.bottom_y + hs.size - 5.5, abs=1e-2)
+        assert rim_labels["W3(앞)"][0] == pytest.approx(hs.bottom_x + hs.size - 5.5, abs=1e-2)
+        assert rim_labels["W4(왼)"][1] == pytest.approx(hs.bottom_y + 5.5, abs=1e-2)
+
+    # Verify all 8 outer-wall pin marks (both x and y, asymmetric anchor 8mm vs 20mm wall height).
+    hs = build_sheets(spec, load_design("poc_blank")).housing
+    lx0, lx1 = 13.0, 39.0
+    y1, y2 = hs.top_y, hs.top_y + hs.size
+    expected_marks = (
+        (hs.bottom_x - 8.0, y2 - lx0),
+        (hs.bottom_x - 8.0, y2 - lx1),
+        (hs.bottom_x + hs.size + 8.0, y1 + lx0),
+        (hs.bottom_x + hs.size + 8.0, y1 + lx1),
+        (hs.bottom_x + lx0, y1 - 8.0),
+        (hs.bottom_x + lx1, y1 - 8.0),
+        (hs.bottom_x + hs.size - lx0, y2 + 8.0),
+        (hs.bottom_x + hs.size - lx1, y2 + 8.0),
+    )
+    assert len(hs.wall_pin_marks) == 8
+    for actual, expected in zip(hs.wall_pin_marks, expected_marks, strict=True):
+        assert actual == pytest.approx(expected)
+
+
+def test_wall_wing_validation_rejects_bad_dimensions_and_conflicts() -> None:
+    spec = load_spec(WALL_WING_SPEC)
+    spring_spec = load_spec(SPRING_SPEC)
+    assert spec.wall_wing is not None
+
+    combined = replace(spec, spring=spring_spec.spring, stiffener=spring_spec.stiffener)
+    assert any("cannot be combined" in e for e in validate_spec(combined).errors)
+
+    over_center = replace(spec, wall_wing=replace(spec.wall_wing, anchor_height_mm=9.0))
+    assert any("over-center" in e for e in validate_spec(over_center).errors)
+
+    short_wing = replace(spec, keycap=replace(spec.keycap, pleat_segment_mm=7.5))
+    assert any("must exceed resting span" in e for e in validate_spec(short_wing).errors)
+
+    high_stop = replace(spec, keycap=replace(spec.keycap, pleat_segment_mm=9.5))
+    high_report = validate_spec(high_stop)
+    assert any("natural stop height" in e for e in high_report.errors)
+    assert any("sideways play" in w for w in high_report.warnings)
+
+    knee_hits_lid = replace(spec, keycap=replace(spec.keycap, pleat_segment_mm=12.0))
+    assert any("knee peak" in e for e in validate_spec(knee_hits_lid).errors)
+
+    tab_hits_floor = replace(spec, keycap=replace(spec.keycap, floor_tab_depth_mm=7.5))
+    assert any("clearance below anchor" in e for e in validate_spec(tab_hits_floor).errors)
+
+    zero_bottom_hole = replace(spec, wall_wing=replace(spec.wall_wing, bottom_hole_mm=0.0))
+    assert any("must be > 0" in e for e in validate_spec(zero_bottom_hole).errors)
+
+    thin_bottom_rim = replace(spec, wall_wing=replace(spec.wall_wing, bottom_hole_mm=46.0))
+    assert any("minimum for wall rigidity" in e for e in validate_spec(thin_bottom_rim).errors)
+
+    # Pin mark outside its wall panel must fail validate_layout.
+    sheets = build_sheets(spec, load_design("poc_blank"))
+    bad_hs = replace(sheets.housing, wall_pin_marks=((1.0, 1.0), *sheets.housing.wall_pin_marks[1:]))
+    bad_report = validate_layout(spec, sheets.keycap, bad_hs, reserved=sheets.reserved, bleed=sheets.bleed_mm)
+    assert not bad_report.ok
+    assert any("outside its wall panel" in e for e in bad_report.errors)
