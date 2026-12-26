@@ -9,7 +9,16 @@ from ..net import BBox, PanelPlacement, bbox
 from ..presets import ThemeStyle
 from ..svg import fmt, group, line, path_d, poly, rect, text, wrap_svg
 from .designs.base import HousingTopCtx, PanelCtx, PleatClickerSkin
-from .geometry import PleatHousingNet, PleatKeycapNet, build_pleat_housing_net, build_pleat_keycap_net
+from .geometry import (
+    PleatHousingNet,
+    PleatKeycapNet,
+    PleatZigzagStripNet,
+    StiffenerPadNet,
+    build_pleat_housing_net,
+    build_pleat_keycap_net,
+    build_stiffener_pads,
+    build_zigzag_spring_pair,
+)
 from .spec import PleatClickerSpec
 
 _KEYCAP_ORIGIN = (13.0, 30.0)
@@ -17,6 +26,13 @@ _HOUSING_ORIGIN = (132.0, 37.0)
 _LEGEND_POS = (13.0, 146.0)
 _H_RULER_POS = (212.0, 179.0)
 _V_RULER_POS = (280.0, 144.0)
+
+_SP_KEYCAP_ORIGIN = (13.0, 20.0)
+_SP_HOUSING_ORIGIN = (132.0, 27.0)
+_SP_SPRING_ORIGIN = (13.0, 130.0)
+_SP_LEGEND_Y = 178.5
+_SP_H_RULER_POS = (210.0, 189.0)
+_SP_V_RULER_POS = (280.0, 140.0)
 
 
 @dataclass(frozen=True)
@@ -26,6 +42,8 @@ class PleatSheetBundle:
     housing: PleatHousingNet
     reserved: tuple[tuple[str, BBox], ...]
     bleed_mm: float
+    stiffeners: tuple[StiffenerPadNet, ...] = ()
+    springs: tuple[PleatZigzagStripNet, ...] = ()
 
 
 def _make_defs(
@@ -93,6 +111,9 @@ def _render_keycap_layer(
     style: ThemeStyle,
     bleed: float,
     clip_map: dict[tuple[str, int | None, str | None], str],
+    origin_y: float = _KEYCAP_ORIGIN[1],
+    caption_offset: float = 4.0,
+    force_tab_labels: bool = False,
 ) -> str:
     art: list[str] = []
     for p in kc.panels:
@@ -118,10 +139,10 @@ def _render_keycap_layer(
     lines.extend(stroke_path(path_d(kc.outer_contour, closed=True), "cut"))
 
     guides: list[str] = []
-    if style.show_guides_on_art:
+    if style.show_guides_on_art or force_tab_labels:
         for t in kc.tabs:
             guides.append(text(t.label_pos[0], t.label_pos[1], t.label, "tiny"))
-    caption = text(kc.top_x + kc.top_size / 2.0, _KEYCAP_ORIGIN[1] - 4.0, "키캡과 주름 다리 4개", "label")
+    caption = text(kc.top_x + kc.top_size / 2.0, origin_y - caption_offset, "키캡과 주름 다리 4개", "label")
     return group([*art, *tabs_bg, *lines, *guides, caption], gid="pleat-keycap")
 
 
@@ -133,6 +154,8 @@ def _render_housing_layer(
     bleed: float,
     clip_map: dict[tuple[str, int | None, str | None], str],
     tab_clip_map: dict[str, str],
+    origin_y: float = _HOUSING_ORIGIN[1],
+    caption_offset: float = 4.0,
 ) -> str:
     art: list[str] = []
     local_hole_xy = spec.housing.rim_mm
@@ -219,8 +242,123 @@ def _render_housing_layer(
     else:
         guides.append(text(hs.guide_center[0], hs.guide_center[1], "십자 4곳→바늘로 안쪽 표시", "tiny-halo"))
 
-    caption = text(hs.bottom_x + hs.size / 2.0, _HOUSING_ORIGIN[1] - 4.0, "하우징 (1조각 접기식)", "label")
+    caption = text(hs.bottom_x + hs.size / 2.0, origin_y - caption_offset, "하우징 (1조각 접기식)", "label")
     return group([*art, *tabs_bg, hole_mask, *lines, *pins, *guides, caption], gid="pleat-housing")
+
+
+def _render_stiffeners_layer(pads: tuple[StiffenerPadNet, ...]) -> str:
+    items: list[str] = []
+    for pad_net in pads:
+        cx = pad_net.x + pad_net.size / 2.0
+        cy = pad_net.y + pad_net.size / 2.0
+        items.extend(stroke_rect(pad_net.x, pad_net.y, pad_net.size, pad_net.size, "cut"))
+        items.append(text(cx, cy - 2.6, f"덧댐판 #{pad_net.index + 1}", "tiny"))
+        items.append(text(cx, cy + 1.0, f"{pad_net.size:g}×{pad_net.size:g}", "tiny"))
+        if pad_net.rotate_90:
+            items.append(text(cx, cy + 4.4, "90° 돌려 붙이기", "tiny"))
+    return group(items, gid="pleat-stiffeners")
+
+
+def _render_zigzag_springs_layer(
+    strips: tuple[PleatZigzagStripNet, ...],
+    skin: PleatClickerSkin,
+) -> str:
+    if not strips:
+        return ""
+    art: list[str] = []
+    glue_bgs: list[str] = []
+    lines: list[str] = []
+    labels: list[str] = []
+    for s in strips:
+        frag = skin.paint_spring_strip(PanelCtx(part="spring_strip", width=s.length, height=s.width, bleed=0.0))
+        if frag:
+            art.append(group([frag], transform=f"translate({fmt(s.x)} {fmt(s.y)})"))
+        # Cell 0 (bottom floor/tabs) and final cell (top stiffener) take glue on hatched face.
+        glue_bgs.append(rect(s.x, s.y, s.pitch, s.width, "glue"))
+        glue_bgs.append(rect(s.x + (s.cells - 1) * s.pitch, s.y, s.pitch, s.width, "glue"))
+        for a, b in s.mountain_segments:
+            lines.extend(stroke_line(a[0], a[1], b[0], b[1], "fold"))
+        for a, b in s.valley_segments:
+            lines.extend(_stroke_valley(a[0], a[1], b[0], b[1]))
+        labels.append(text(s.x + s.pitch / 2.0, s.y + s.width / 2.0 - 1.8, s.name, "tiny"))
+        labels.append(text(s.x + s.pitch / 2.0, s.y + s.width / 2.0 + 1.8, "바닥·탭", "tiny"))
+        labels.append(text(s.x + (s.cells - 0.5) * s.pitch, s.y + s.width / 2.0 - 1.8, "끝 칸", "tiny"))
+        labels.append(text(s.x + (s.cells - 0.5) * s.pitch, s.y + s.width / 2.0 + 1.8, "윗면", "tiny"))
+
+    top_y = strips[0].y
+    total_w = strips[0].length
+    total_h = sum(s.width for s in strips)
+    # Single shared horizontal cut line between stacked strips (zero gap).
+    for s in strips[1:]:
+        lines.extend(stroke_line(s.x, s.y, s.x + s.length, s.y, "cut"))
+    lines.extend(stroke_rect(strips[0].x, top_y, total_w, total_h, "cut"))
+    labels.append(
+        text(
+            strips[0].x + total_w / 2.0,
+            top_y - 2.2,
+            f"지그재그 연장 띠 2개 ({strips[0].width:g}×{strips[0].pitch:g}mm×{strips[0].cells}칸 · 공유 칼선)",
+            "tiny",
+        )
+    )
+    return group([*art, *glue_bgs, *lines, *labels], gid="pleat-zigzag-springs")
+
+
+def _draw_spring_diagram(x: float, y: float, w: float, h: float, spec: PleatClickerSpec) -> str:
+    sp = spec.spring
+    if sp is None:
+        return ""
+    items: list[str] = [
+        rect(x, y, w, h, "guide"),
+        text(x + w / 2.0, y + 3.8, "옆면 단면도 (뒤·앞 절반 배치와 간격)", "tiny"),
+    ]
+    # 26mm floor span drawn across 78mm horizontally, scaled from spec.
+    scale = 78.0 / spec.keycap.width_mm
+    fl_x0 = x + (w - 78.0) / 2.0
+    fl_x1 = fl_x0 + 78.0
+    fl_y = y + h - 8.8
+    top_y = y + 10.2
+    items.append(line(fl_x0, fl_y, fl_x1, fl_y, "cut"))
+    items.append(line(fl_x0, top_y, fl_x0, fl_y, "guide"))
+    items.append(line(fl_x1, top_y, fl_x1, fl_y, "guide"))
+    items.append(rect(fl_x0, top_y - 2.2, 78.0, 2.2, "cut"))
+    st = spec.stiffener
+    zy1 = top_y + 0.5
+    if st is not None:
+        st_w = st.size_mm * scale
+        st_x = fl_x0 + (78.0 - st_w) / 2.0
+        st_t = st.count * spec.paper.thickness_mm
+        items.append(rect(st_x, top_y, st_w, 2.2, "glue"))
+        items.append(text(x + w / 2.0, top_y - 3.6, f"키캡 윗면 + 덧댐판 {st.count}장 ({st_t:g}mm)", "tiny"))
+        zy1 = top_y + 2.7
+    else:
+        items.append(text(x + w / 2.0, top_y - 3.6, "키캡 윗면", "tiny"))
+
+    center_gap = max(0.0, spec.keycap.width_mm - 2.0 * sp.cell_pitch_mm - 2.0)
+    wall_gap = max(0.0, (spec.keycap.width_mm - 2.0 * sp.cell_pitch_mm - center_gap) / 2.0)
+    e1_x0 = fl_x0 + wall_gap * scale
+    e1_x1 = e1_x0 + sp.cell_pitch_mm * scale
+    e2_x1 = fl_x1 - wall_gap * scale
+    e2_x0 = e2_x1 - sp.cell_pitch_mm * scale
+    zy0 = fl_y - 0.5
+    steps = 6
+    dy = (zy0 - zy1) / steps
+    pts1 = [(e1_x0, zy0), (e1_x1, zy0)]
+    pts2 = [(e2_x1, zy0), (e2_x0, zy0)]
+    for i in range(1, steps):
+        yy = zy0 - i * dy
+        pts1.append((e1_x0 if i % 2 == 1 else e1_x1, yy))
+        pts2.append((e2_x1 if i % 2 == 1 else e2_x0, yy))
+    pts1.extend([(e1_x1, zy1), (e1_x0, zy1)])
+    pts2.extend([(e2_x0, zy1), (e2_x1, zy1)])
+    items.append(f'<path d="{path_d(pts1, closed=False)}" class="cut"/>')
+    items.append(f'<path d="{path_d(pts2, closed=False)}" class="cut"/>')
+    items.append(text((e1_x0 + e1_x1) / 2.0, fl_y + 3.0, "E1 (뒤·F1)", "tiny"))
+    items.append(text((e2_x0 + e2_x1) / 2.0, fl_y + 3.0, "E2 (앞·F3)", "tiny"))
+    items.append(text(x + w / 2.0, (zy0 + zy1) / 2.0, f"{center_gap:g}mm", "tiny"))
+    items.append(text(fl_x0 - 5.5, (zy0 + zy1) / 2.0, f"{wall_gap:g}mm", "tiny"))
+    items.append(text(fl_x1 + 5.5, (zy0 + zy1) / 2.0, f"{wall_gap:g}mm", "tiny"))
+    items.append(text(x + w / 2.0, y + h - 2.0, "솜 없이 사용 · 자연 높이 약 30~32mm 확인", "tiny"))
+    return group(items, gid="spring-diagram")
 
 
 def _draw_legend_and_steps(x: float, y: float, spec: PleatClickerSpec) -> str:
@@ -287,9 +425,58 @@ def _draw_legend_and_steps(x: float, y: float, spec: PleatClickerSpec) -> str:
     return group(items, gid="legend-and-steps")
 
 
+def _draw_spring_legend_and_steps(x: float, y: float, spec: PleatClickerSpec) -> str:
+    k = spec.keycap
+    items: list[str] = [
+        line(x, y, x + 8.0, y, "cut"),
+        text(x + 9.5, y + 0.6, "실선: 자르는 선", "small"),
+        line(x + 33, y, x + 41.0, y, "fold"),
+        text(x + 42.5, y + 0.6, "점선: 산접기(인쇄면 바깥)", "small"),
+        line(x + 79, y, x + 87.0, y, "valley"),
+        text(x + 88.5, y + 0.6, "일점쇄선: 골접기(인쇄면 안쪽)", "small"),
+        rect(x + 132, y - 1.4, 8.0, 2.8, "glue"),
+        rect(x + 132, y - 1.4, 8.0, 2.8, "guide"),
+        text(x + 142.0, y + 0.6, "빗금: 풀칠 면(빗금 쪽)", "small"),
+        text(
+            x,
+            y + 4.8,
+            "1. 접는 선을 눌러 자국을 낸 뒤 바깥선·구멍·덧댐판·띠 2개를 오립니다(E1·E2 사이 공유 칼선은 한 번만 자르기).",
+            "small",
+        ),
+        text(
+            x,
+            y + 9.2,
+            "2. 키캡 K 탭을 붙여 조립하고 다리는 골접기→산접기(무릎)→산접기(발목) 순으로 접은 뒤, 윗면 안쪽에 덧댐판 4장을 전면 풀칠로 붙입니다(2장은 90° 회전).",
+            "small",
+        ),
+        text(
+            x,
+            y + 13.6,
+            "3. E1·E2를 산→골→산 순으로 교대 접어 놓았을 때 높이 약 30~32mm인지 맞춥니다(높으면 더 누르고 낮으면 살짝 폄).",
+            "small",
+        ),
+        text(
+            x,
+            y + 18.0,
+            "4. E1(그림 위쪽 절반)·E2(아래쪽 절반) '윗면' 칸을 덧댐판에 붙이고, F1은 E1·F3은 E2 '바닥·탭' 칸에 빗금 없는 안쪽 면으로 붙인 뒤 F2·F4도 두 칸에 걸쳐 붙입니다.",
+            "small",
+        ),
+        text(
+            x,
+            y + 22.4,
+            f"5. 바닥 십자 4곳을 바늘로 찔러 안쪽에 {k.width_mm:g}×{k.width_mm:g} 기준선을 그린 뒤 솜 없이 밑면 빗금 면을 붙이고, 키캡을 눌러 낮춘 채 뚜껑을 닫아 외벽·뚜껑 날개를 뒷면 풀칠로 감쌉니다.",
+            "small",
+        ),
+    ]
+    return group(items, gid="legend-and-steps")
+
+
 def build_sheets(spec: PleatClickerSpec, skin: PleatClickerSkin) -> PleatSheetBundle:
     style = skin.style()
     bleed = spec.print.bleed_mm if style.bleed_mm is None else style.bleed_mm
+
+    if spec.spring is not None or spec.stiffener is not None:
+        return _build_spring_sheets(spec, skin, style, bleed)
 
     keycap = build_pleat_keycap_net(spec, _KEYCAP_ORIGIN[0], _KEYCAP_ORIGIN[1], bleed=bleed)
     housing = build_pleat_housing_net(spec, _HOUSING_ORIGIN[0], _HOUSING_ORIGIN[1], bleed=bleed)
@@ -359,4 +546,108 @@ def build_sheets(spec: PleatClickerSpec, skin: PleatClickerSkin) -> PleatSheetBu
         housing=housing,
         reserved=reserved,
         bleed_mm=bleed,
+    )
+
+
+def _build_spring_sheets(
+    spec: PleatClickerSpec,
+    skin: PleatClickerSkin,
+    style: ThemeStyle,
+    bleed: float,
+) -> PleatSheetBundle:
+    keycap = build_pleat_keycap_net(spec, _SP_KEYCAP_ORIGIN[0], _SP_KEYCAP_ORIGIN[1], bleed=bleed)
+    housing = build_pleat_housing_net(spec, _SP_HOUSING_ORIGIN[0], _SP_HOUSING_ORIGIN[1], bleed=bleed)
+    stiffeners = build_stiffener_pads(spec, _SP_KEYCAP_ORIGIN[0], _SP_KEYCAP_ORIGIN[1])
+    springs = build_zigzag_spring_pair(spec, _SP_SPRING_ORIGIN[0], _SP_SPRING_ORIGIN[1])
+
+    all_panels: list[tuple[str, PanelPlacement]] = []
+    clip_map: dict[tuple[str, int | None, str | None], str] = {}
+    for idx, p in enumerate(keycap.panels):
+        cid = f"kc-clip-{idx}"
+        all_panels.append((cid, p))
+        clip_map[(p.part, p.index, p.side)] = cid
+    for idx, p in enumerate(housing.panels):
+        cid = f"hs-clip-{idx}"
+        all_panels.append((cid, p))
+        clip_map[(p.part, p.index, p.side)] = cid
+
+    tab_clips: list[tuple[str, tuple[tuple[float, float], ...]]] = []
+    tab_clip_map: dict[str, str] = {}
+    for idx, t in enumerate(housing.tabs):
+        cid = f"hs-tab-clip-{idx}"
+        tab_clips.append((cid, t.points))
+        tab_clip_map[t.code] = cid
+
+    sp = spec.spring
+    st = spec.stiffener
+    parts_note = f"키캡 {spec.keycap.width_mm:g}×{spec.keycap.width_mm:g} · 주름 {spec.keycap.pleat_segment_mm:g}×2"
+    if sp is not None:
+        parts_note += f" · 지그재그 {sp.width_mm:g}×{sp.cell_pitch_mm:g}×{sp.cells}칸×{sp.count}"
+    if st is not None:
+        parts_note += f" · 덧댐판 {st.size_mm:g}×{st.count}"
+    parts_note += f" · 하우징 {spec.housing.width_mm:g}×{spec.housing.width_mm:g}×{spec.housing.height_mm:g}"
+
+    header = group(
+        [
+            text(13.0, 11.8, f"{skin.title} — A4 1:1 (배율 100%)", "title"),
+            text(120.0, 11.8, parts_note, "small"),
+        ],
+        gid="header",
+    )
+
+    ruler_len = spec.print.ruler_mm
+    diag_box = (154.0, 130.0, 266.0, 174.0)
+    reserved: tuple[tuple[str, BBox], ...] = (
+        ("header", (12.0, 8.5, 285.0, 14.5)),
+        ("spring diagram", diag_box),
+        ("legend and steps", (12.0, 176.5, 206.0, 201.8)),
+        ("horizontal ruler", (_SP_H_RULER_POS[0] - 2.0, 184.0, _SP_H_RULER_POS[0] + ruler_len + 10.0, 197.0)),
+        ("vertical ruler", (275.0, _SP_V_RULER_POS[1] - 4.0, 288.0, _SP_V_RULER_POS[1] + ruler_len + 3.0)),
+    )
+
+    svg = wrap_svg(
+        spec.page.width_mm,
+        spec.page.height_mm,
+        f"{skin.title} (A4 1:1)",
+        _make_defs(style, all_panels, tab_clips),
+        [
+            header,
+            _render_keycap_layer(
+                keycap,
+                skin,
+                style,
+                bleed,
+                clip_map,
+                origin_y=_SP_KEYCAP_ORIGIN[1],
+                caption_offset=2.4,
+                force_tab_labels=True,
+            ),
+            _render_housing_layer(
+                spec,
+                housing,
+                skin,
+                style,
+                bleed,
+                clip_map,
+                tab_clip_map,
+                origin_y=_SP_HOUSING_ORIGIN[1],
+                caption_offset=2.4,
+            ),
+            _render_stiffeners_layer(stiffeners),
+            _render_zigzag_springs_layer(springs, skin),
+            _draw_spring_diagram(diag_box[0], diag_box[1], diag_box[2] - diag_box[0], diag_box[3] - diag_box[1], spec),
+            _draw_spring_legend_and_steps(13.0, _SP_LEGEND_Y, spec),
+            draw_ruler(_SP_H_RULER_POS[0], _SP_H_RULER_POS[1], ruler_len),
+            draw_ruler(_SP_V_RULER_POS[0], _SP_V_RULER_POS[1], ruler_len, vertical=True),
+        ],
+        _make_css(style, spec),
+    )
+    return PleatSheetBundle(
+        pages_svg=(svg,),
+        keycap=keycap,
+        housing=housing,
+        reserved=reserved,
+        bleed_mm=bleed,
+        stiffeners=stiffeners,
+        springs=springs,
     )

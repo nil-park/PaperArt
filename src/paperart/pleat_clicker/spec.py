@@ -75,6 +75,28 @@ class PleatHousingSpec:
 
 
 @dataclass(frozen=True)
+class StiffenerSpec:
+    size_mm: float
+    count: int
+
+
+@dataclass(frozen=True)
+class PleatSpringSpec:
+    width_mm: float
+    cell_pitch_mm: float
+    cells: int
+    count: int
+
+    @property
+    def length_mm(self) -> float:
+        return self.cells * self.cell_pitch_mm
+
+    @property
+    def active_cells(self) -> int:
+        return self.cells - 2
+
+
+@dataclass(frozen=True)
 class PrintSpec:
     bleed_mm: float
     ruler_mm: float
@@ -92,6 +114,8 @@ class PleatClickerSpec:
     keycap: PleatKeycapSpec
     housing: PleatHousingSpec
     print: PrintSpec
+    stiffener: StiffenerSpec | None = None
+    spring: PleatSpringSpec | None = None
 
     @property
     def clearance_per_side_mm(self) -> float:
@@ -112,6 +136,8 @@ class PleatClickerSpec:
 
 def load_spec(path: str | Path) -> PleatClickerSpec:
     data = json.loads(Path(path).read_text(encoding="utf-8"))
+    stiffener_raw = data.get("stiffener")
+    spring_raw = data.get("spring")
     return PleatClickerSpec(
         name=data["name"],
         description=data.get("description", ""),
@@ -120,4 +146,6 @@ def load_spec(path: str | Path) -> PleatClickerSpec:
         keycap=PleatKeycapSpec(**data["keycap"]),
         housing=PleatHousingSpec(**data["housing"]),
         print=PrintSpec(**data["print"]),
+        stiffener=StiffenerSpec(**stiffener_raw) if stiffener_raw is not None else None,
+        spring=PleatSpringSpec(**spring_raw) if spring_raw is not None else None,
     )

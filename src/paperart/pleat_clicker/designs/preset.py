@@ -24,6 +24,7 @@ class PleatPresetSkin(BasePleatSkin):
         self._style = ThemeStyle(**data.get("style", {}))
         self._keycap: dict[str, Any] = data.get("keycap", {})
         self._housing: dict[str, Any] = data.get("housing", {})
+        self._spring: dict[str, Any] = data.get("spring", {})
 
     def style(self) -> ThemeStyle:
         return self._style
@@ -59,6 +60,10 @@ class PleatPresetSkin(BasePleatSkin):
     def paint_housing_tab(self, ctx: PanelCtx) -> str:
         cfg = self._housing.get("tab") or self._housing.get("wall")
         return self._paint(cfg, ctx.width, ctx.height, ctx.bleed, side=ctx.side)
+
+    def paint_spring_strip(self, ctx: PanelCtx) -> str:
+        cfg = self._spring.get("default")
+        return self._paint(cfg, ctx.width, ctx.height, 0.0)
 
 
 def load_preset_json(path: str | Path) -> PleatPresetSkin:

@@ -13,7 +13,7 @@ __all__ = ["BasePleatSkin", "HousingTopCtx", "PanelCtx", "PleatClickerSkin", "Th
 
 @dataclass(frozen=True)
 class PanelCtx:
-    part: str  # "keycap_top" | "keycap_wall" | "pleat_upper" | "pleat_lower" | "housing_wall" | "housing_bottom" | "housing_tab"
+    part: str  # "keycap_top" | "keycap_wall" | "pleat_upper" | "pleat_lower" | "housing_wall" | "housing_bottom" | "housing_tab" | "spring_strip"
     width: float
     height: float
     bleed: float = 0.0
@@ -43,6 +43,7 @@ class PleatClickerSkin(Protocol):
     def paint_housing_wall(self, ctx: PanelCtx) -> str: ...
     def paint_housing_bottom(self, ctx: PanelCtx) -> str: ...
     def paint_housing_tab(self, ctx: PanelCtx) -> str: ...
+    def paint_spring_strip(self, ctx: PanelCtx) -> str: ...
 
 
 class BasePleatSkin:
@@ -74,4 +75,7 @@ class BasePleatSkin:
         return ""
 
     def paint_housing_tab(self, ctx: PanelCtx) -> str:
+        return ""
+
+    def paint_spring_strip(self, ctx: PanelCtx) -> str:
         return ""

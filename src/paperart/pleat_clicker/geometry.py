@@ -23,6 +23,31 @@ class PleatKeycapNet:
 
 
 @dataclass(frozen=True)
+class StiffenerPadNet:
+    index: int
+    x: float
+    y: float
+    size: float
+    rotate_90: bool
+
+
+@dataclass(frozen=True)
+class PleatZigzagStripNet:
+    name: str
+    x: float
+    y: float
+    width: float
+    pitch: float
+    cells: int
+    mountain_segments: tuple[Segment, ...]
+    valley_segments: tuple[Segment, ...]
+
+    @property
+    def length(self) -> float:
+        return self.cells * self.pitch
+
+
+@dataclass(frozen=True)
 class PleatHousingNet:
     origin_x: float
     origin_y: float
@@ -530,3 +555,67 @@ def build_pleat_housing_net(
         tabs=tabs,
         panels=panels,
     )
+
+
+def build_stiffener_pads(
+    spec: PleatClickerSpec, keycap_origin_x: float, keycap_origin_y: float
+) -> tuple[StiffenerPadNet, ...]:
+    """Place top-plate stiffener pads in the empty corners surrounding the keycap cross."""
+    if spec.stiffener is None:
+        return ()
+    s = spec.stiffener.size_mm
+    span = spec.keycap.net_span_mm
+    pad = 2.0
+    slots = (
+        (keycap_origin_x + pad, keycap_origin_y + pad, False),
+        (keycap_origin_x + span - pad - s, keycap_origin_y + pad, True),
+        (keycap_origin_x + pad, keycap_origin_y + span - pad - s, True),
+        (keycap_origin_x + span - pad - s, keycap_origin_y + span - pad - s, False),
+    )
+    return tuple(
+        StiffenerPadNet(index=i, x=px, y=py, size=s, rotate_90=rot)
+        for i, (px, py, rot) in enumerate(slots[: spec.stiffener.count])
+    )
+
+
+def _is_exact_int(value: object) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def build_zigzag_spring_pair(
+    spec: PleatClickerSpec, origin_x: float, origin_y: float
+) -> tuple[PleatZigzagStripNet, ...]:
+    """Build stacked zigzag accordion strips sharing the inner horizontal cut line (zero gap)."""
+    if spec.spring is None:
+        return ()
+    sp = spec.spring
+    if not _is_exact_int(sp.cells) or sp.cells < 2:
+        return ()
+    if not _is_exact_int(sp.count) or sp.count < 1:
+        return ()
+    strips: list[PleatZigzagStripNet] = []
+    for idx in range(sp.count):
+        sy = origin_y + idx * sp.width_mm
+        mountains: list[Segment] = []
+        valleys: list[Segment] = []
+        # Odd crease indices are mountain folds so both end glue cells face outward.
+        for k in range(1, sp.cells):
+            cx = origin_x + k * sp.cell_pitch_mm
+            seg: Segment = ((cx, sy), (cx, sy + sp.width_mm))
+            if k % 2 == 1:
+                mountains.append(seg)
+            else:
+                valleys.append(seg)
+        strips.append(
+            PleatZigzagStripNet(
+                name=f"E{idx + 1}",
+                x=origin_x,
+                y=sy,
+                width=sp.width_mm,
+                pitch=sp.cell_pitch_mm,
+                cells=sp.cells,
+                mountain_segments=tuple(mountains),
+                valley_segments=tuple(valleys),
+            )
+        )
+    return tuple(strips)

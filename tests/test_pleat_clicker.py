@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import math
 import re
 import xml.etree.ElementTree as ET
@@ -19,6 +20,7 @@ from paperart.pleat_clicker.validate import validate_layout, validate_spec
 
 ROOT = Path(__file__).resolve().parents[1]
 LARGE_SPEC = ROOT / "specs" / "pleat_clicker" / "large.json"
+SPRING_SPEC = ROOT / "specs" / "pleat_clicker" / "large_spring.json"
 
 _TRANSFORM_RE = re.compile(r"translate\(([-0-9.]+) ([-0-9.]+)\)(?: rotate\(([-0-9.]+)\))?")
 
@@ -240,6 +242,83 @@ def test_oversized_ruler_fails_layout_validation() -> None:
     report = validate_layout(bad_spec, sheets.keycap, sheets.housing, reserved=sheets.reserved, bleed=sheets.bleed_mm)
     assert not report.ok
     assert any("ruler" in e for e in report.errors)
+
+
+def test_spring_spec_shares_cotton_base_dimensions_and_builds_cleanly() -> None:
+    cotton_raw = json.loads(LARGE_SPEC.read_text(encoding="utf-8"))
+    spring_raw = json.loads(SPRING_SPEC.read_text(encoding="utf-8"))
+    for key in set(cotton_raw) - {"name", "description"}:
+        assert spring_raw[key] == cotton_raw[key], f"Mismatch on '{key}' between large.json and large_spring.json"
+
+    cotton_sheets = build_sheets(load_spec(LARGE_SPEC), load_design("poc_blank"))
+    assert cotton_sheets.stiffeners == ()
+    assert cotton_sheets.springs == ()
+
+    spec = load_spec(SPRING_SPEC)
+    for name in list_designs():
+        sheets = build_sheets(spec, load_design(name))
+        report = validate_layout(
+            spec,
+            sheets.keycap,
+            sheets.housing,
+            stiffeners=sheets.stiffeners,
+            springs=sheets.springs,
+            reserved=sheets.reserved,
+            bleed=sheets.bleed_mm,
+        )
+        assert report.ok, f"{name} errors: {report.errors}"
+        # Expect only the 0.76mm resting lid-swing warning (spring angle 15.6° is in range).
+        assert len(report.warnings) == 1
+        assert "Lid swing clearance" in report.warnings[0]
+        assert len(sheets.stiffeners) == 4
+        assert len(sheets.springs) == 2
+        for s in sheets.springs:
+            # 12 cells -> 11 creases: odds (1,3,5,7,9,11) mountain, evens (2,4,6,8,10) valley.
+            assert len(s.mountain_segments) == 6
+            assert len(s.valley_segments) == 5
+            m_xs = [seg[0][0] for seg in s.mountain_segments]
+            v_xs = [seg[0][0] for seg in s.valley_segments]
+            assert m_xs == [pytest.approx(s.x + k * s.pitch) for k in (1, 3, 5, 7, 9, 11)]
+            assert v_xs == [pytest.approx(s.x + k * s.pitch) for k in (2, 4, 6, 8, 10)]
+
+
+def test_spring_and_stiffener_validation_rejects_bad_dimensions() -> None:
+    spec = load_spec(SPRING_SPEC)
+    assert spec.spring is not None and spec.stiffener is not None
+
+    odd_cells = replace(spec, spring=replace(spec.spring, cells=11))
+    assert any("even integer" in e for e in validate_spec(odd_cells).errors)
+
+    too_few = replace(spec, spring=replace(spec.spring, cells=2))
+    assert any("even integer" in e for e in validate_spec(too_few).errors)
+
+    wide_pitch = replace(spec, spring=replace(spec.spring, cell_pitch_mm=12.0))
+    assert any("pitch pair" in e for e in validate_spec(wide_pitch).errors)
+
+    wide_strip = replace(spec, spring=replace(spec.spring, width_mm=25.0))
+    assert any("Spring width" in e for e in validate_spec(wide_strip).errors)
+
+    big_stiffener = replace(spec, stiffener=replace(spec.stiffener, size_mm=25.0))
+    assert any("Stiffener size" in e for e in validate_spec(big_stiffener).errors)
+
+    # Stiffener overlapping the keycap cross arm must fail validate_layout.
+    sheets = build_sheets(spec, load_design("poc_blank"))
+    bad_pads = (replace(sheets.stiffeners[0], x=50.0, y=50.0), *sheets.stiffeners[1:])
+    report = validate_layout(
+        spec,
+        sheets.keycap,
+        sheets.housing,
+        stiffeners=bad_pads,
+        springs=sheets.springs,
+        reserved=sheets.reserved,
+        bleed=sheets.bleed_mm,
+    )
+    assert not report.ok
+    assert any("overlaps keycap-" in e for e in report.errors)
+
+    # Excessive compressed bulk fails validate_spec.
+    thick_paper = replace(spec, paper=replace(spec.paper, thickness_mm=1.0))
+    assert any("Compressed spring" in e for e in validate_spec(thick_paper).errors)
 
 
 def test_pleat_layout_rejects_excessive_bleed() -> None:

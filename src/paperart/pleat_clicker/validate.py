@@ -13,10 +13,14 @@ from ..net import (
     check_tabs_disjoint,
     rects_overlap,
 )
-from .geometry import PleatHousingNet, PleatKeycapNet
+from .geometry import PleatHousingNet, PleatKeycapNet, PleatZigzagStripNet, StiffenerPadNet
 from .spec import PleatClickerSpec
 
 _KNEE_MARGIN_MM = 1.0
+
+
+def _is_exact_int(value: object) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
 
 
 def _expand(box: BBox, pad: float) -> BBox:
@@ -119,7 +123,7 @@ def validate_spec(spec: PleatClickerSpec) -> ValidationReport:
     if h.lid_side_tab_inset_mm < 0.0 or 2.0 * (h.lid_side_tab_inset_mm + h.tab_taper_mm) >= h.width_mm:
         errors.append("lid_side_tab_inset/tab_taper leaves no lid side tab tip.")
 
-    # Rough page fit sanity
+    # Rough page fit sanity (cotton-only vs spring extension)
     usable_w = spec.page.width_mm - 2.0 * spec.page.safe_margin_mm
     usable_h = spec.page.height_mm - 2.0 * spec.page.safe_margin_mm
     if k.net_span_mm > usable_h or h.net_height_mm > usable_h:
@@ -127,7 +131,71 @@ def validate_spec(spec: PleatClickerSpec) -> ValidationReport:
     if k.net_span_mm + h.net_width_mm > usable_w:
         errors.append("Combined keycap and housing widths exceed printable A4 width.")
 
+    if spec.stiffener is not None:
+        st = spec.stiffener
+        if not _is_exact_int(st.count) or st.count < 1 or st.size_mm <= 0:
+            errors.append("Stiffener size_mm must be > 0 and count must be an integer >= 1.")
+        elif st.size_mm + 2.0 > k.width_mm + 1e-6:
+            errors.append(
+                f"Stiffener size ({st.size_mm:g} mm) + 2mm clearance exceeds keycap width ({k.width_mm:g} mm)."
+            )
+    if (spec.spring is None) != (spec.stiffener is None):
+        errors.append("Spring extension mode requires both 'spring' and 'stiffener' blocks.")
+
+    if spec.spring is not None:
+        sp = spec.spring
+        if not _is_exact_int(sp.count) or sp.count != 2:
+            errors.append(f"Zigzag spring extension expects integer count == 2, got {sp.count!r}.")
+        if not _is_exact_int(sp.cells) or sp.cells < 4 or sp.cells % 2 != 0:
+            errors.append(f"Spring cells ({sp.cells!r}) must be an even integer >= 4.")
+        if sp.width_mm <= 0 or sp.cell_pitch_mm <= 0:
+            errors.append("Spring width_mm and cell_pitch_mm must be > 0.")
+        else:
+            if sp.width_mm + 2.0 > k.width_mm + 1e-6:
+                errors.append(
+                    f"Spring width ({sp.width_mm:g} mm) leaves < 1 mm/side inside keycap ({k.width_mm:g} mm)."
+                )
+            if 2.0 * sp.cell_pitch_mm + 2.0 + 2.0 > k.width_mm + 1e-6:
+                errors.append(
+                    f"Spring pitch pair (2×{sp.cell_pitch_mm:g} + 2mm center + 2mm walls) exceeds keycap ({k.width_mm:g} mm)."
+                )
+            stiff_t = spec.stiffener.count * spec.paper.thickness_mm if spec.stiffener is not None else 0.0
+            eff_rest = k.rest_top_height_mm - stiff_t
+            active_len = sp.active_cells * sp.cell_pitch_mm
+            if active_len <= 0 or eff_rest >= active_len:
+                errors.append(
+                    f"Spring active length ({active_len:g} mm) must exceed inner rest height ({eff_rest:.1f} mm)."
+                )
+            else:
+                angle_deg = math.degrees(math.asin(eff_rest / active_len))
+                if not (10.0 <= angle_deg <= 25.0):
+                    warnings.append(
+                        f"Zigzag spring rest angle ({angle_deg:.1f} deg) is outside the 10-25 deg target range."
+                    )
+            compressed_bulk = sp.cells * spec.paper.thickness_mm * 2.5
+            pressed_cavity = eff_rest - k.travel_mm
+            if compressed_bulk >= pressed_cavity:
+                errors.append(
+                    f"Compressed spring (~{compressed_bulk:.1f} mm) exceeds pressed cavity ({pressed_cavity:.1f} mm)."
+                )
+
     return ValidationReport(errors=errors, warnings=warnings)
+
+
+def _keycap_arm_and_tab_boxes(spec: PleatClickerSpec, kc: PleatKeycapNet) -> list[tuple[str, BBox]]:
+    k = spec.keycap
+    arm = k.arm_length_mm
+    ox = kc.top_x - arm
+    oy = kc.top_y - arm
+    span = k.net_span_mm
+    boxes: list[tuple[str, BBox]] = [
+        ("keycap-arm-v", (kc.top_x, oy, kc.top_x + k.width_mm, oy + span)),
+        ("keycap-arm-h", (ox, kc.top_y, ox + span, kc.top_y + k.width_mm)),
+    ]
+    for t in kc.tabs:
+        if t.kind == "corner":
+            boxes.append((f"keycap-{t.code}", bbox(t.points)))
+    return boxes
 
 
 def validate_layout(
@@ -135,6 +203,8 @@ def validate_layout(
     keycap: PleatKeycapNet,
     housing: PleatHousingNet,
     *,
+    stiffeners: tuple[StiffenerPadNet, ...] = (),
+    springs: tuple[PleatZigzagStripNet, ...] = (),
     reserved: tuple[tuple[str, BBox], ...] = (),
     bleed: float | None = None,
 ) -> ValidationReport:
@@ -185,5 +255,57 @@ def validate_layout(
         errors.append(f"Expected 8 tabs on keycap (4 floor + 4 corner), got {len(keycap.tabs)}.")
     if len(housing.tabs) != 7:
         errors.append(f"Expected 7 tabs on housing (3 lid + 4 corner), got {len(housing.tabs)}.")
+
+    if spec.stiffener is not None:
+        if len(stiffeners) != spec.stiffener.count:
+            errors.append(f"Expected {spec.stiffener.count} stiffener pads, got {len(stiffeners)}.")
+        kc_obstacles = _keycap_arm_and_tab_boxes(spec, keycap)
+        st_boxes: list[tuple[str, BBox]] = []
+        for pad_net in stiffeners:
+            sname = f"stiffener-{pad_net.index + 1}"
+            sb: BBox = (pad_net.x, pad_net.y, pad_net.x + pad_net.size, pad_net.y + pad_net.size)
+            check_bbox_in_page(sname, sb, spec.page, errors)
+            for oname, obox in kc_obstacles:
+                if rects_overlap(sb, obox):
+                    errors.append(f"{sname} overlaps {oname}.")
+            if rects_overlap(sb, hs_bx):
+                errors.append(f"{sname} overlaps housing.")
+            for rname, rbox in reserved:
+                if rects_overlap(sb, rbox):
+                    errors.append(f"{sname} overlaps {rname}.")
+            for prev_name, prev_box in st_boxes:
+                if rects_overlap(sb, prev_box):
+                    errors.append(f"{sname} overlaps {prev_name}.")
+            st_boxes.append((sname, sb))
+
+    if spec.spring is not None:
+        if len(springs) != spec.spring.count:
+            errors.append(f"Expected {spec.spring.count} zigzag spring strips, got {len(springs)}.")
+        expected_m = spec.spring.cells // 2
+        expected_v = spec.spring.cells // 2 - 1
+        sp_boxes: list[tuple[str, BBox]] = []
+        for sp_net in springs:
+            spb: BBox = (sp_net.x, sp_net.y, sp_net.x + sp_net.length, sp_net.y + sp_net.width)
+            check_bbox_in_page(sp_net.name, spb, spec.page, errors)
+            if len(sp_net.mountain_segments) != expected_m or len(sp_net.valley_segments) != expected_v:
+                errors.append(
+                    f"{sp_net.name}: expected {expected_m} mountain and {expected_v} valley creases, "
+                    f"got {len(sp_net.mountain_segments)}/{len(sp_net.valley_segments)}."
+                )
+            if rects_overlap(spb, kc_bx):
+                errors.append(f"{sp_net.name} overlaps keycap.")
+            if rects_overlap(spb, hs_bx):
+                errors.append(f"{sp_net.name} overlaps housing.")
+            for pad_net in stiffeners:
+                sb = (pad_net.x, pad_net.y, pad_net.x + pad_net.size, pad_net.y + pad_net.size)
+                if rects_overlap(spb, sb):
+                    errors.append(f"{sp_net.name} overlaps stiffener-{pad_net.index + 1}.")
+            for rname, rbox in reserved:
+                if rects_overlap(spb, rbox):
+                    errors.append(f"{sp_net.name} overlaps {rname}.")
+            for prev_name, prev_box in sp_boxes:
+                if rects_overlap(spb, prev_box):
+                    errors.append(f"{sp_net.name} overlaps {prev_name}.")
+            sp_boxes.append((sp_net.name, spb))
 
     return ValidationReport(errors=errors, warnings=warnings)
