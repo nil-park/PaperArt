@@ -1,0 +1,56 @@
+{
+  "name": "poly_cat_standard",
+  "description": "Wide oval 26-face low-poly cat (B3 upturned forehead>chin taper, 2-piece full-overlap caps, 2 closed tetrahedron ears, curled tail, A4 landscape 1-page)",
+  "page": {
+    "width_mm": 297.0,
+    "height_mm": 210.0,
+    "safe_margin_mm": 8.0
+  },
+  "body": {
+    "half_width_mm": 12.4,
+    "taper_x_per_z": 0.085,
+    "cap_depth_mm": 16.2,
+    "cap_scale": 0.52,
+    "scale_center_yz": [0.5, 0.5],
+    "profile_yz": [
+      [5.6, 21.8],
+      [-12.2, 21.2],
+      [-23.6, 9.6],
+      [-22.0, -10.2],
+      [-10.8, -21.2],
+      [7.0, -21.2],
+      [22.6, -10.6],
+      [16.8, 10.2]
+    ]
+  },
+  "ear": {
+    "mount_face_index": 0,
+    "base_weights": [0.38, 0.26, 0.36],
+    "height_mm": 11.5,
+    "apex_offset_out_mm": 1.0,
+    "apex_offset_fwd_mm": 0.5,
+    "tab_depth_mm": 2.5
+  },
+  "tail": {
+    "length_mm": 33.0,
+    "base_width_mm": 6.0,
+    "tip_width_mm": 10.5,
+    "tip_round_mm": 6.0,
+    "curl_segments": 20,
+    "base_tab_depth_mm": 4.5
+  },
+  "net": {
+    "tab_depth_mm": 6.0,
+    "tab_taper_mm": 1.5,
+    "closure_tab_depth_mm": 6.0,
+    "access_hole_width_mm": 0.0,
+    "access_hole_depth_mm": 0.0
+  },
+  "print": {
+    "bleed_mm": 1.0,
+    "ruler_mm": 50.0,
+    "cut_stroke_mm": 0.35,
+    "fold_stroke_mm": 0.25,
+    "guide_stroke_mm": 0.16
+  }
+}

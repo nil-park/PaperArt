@@ -34,6 +34,15 @@ from paperart.pleat_clicker.layout import build_sheets as build_pleat_sheets
 from paperart.pleat_clicker.spec import PleatClickerSpec
 from paperart.pleat_clicker.spec import load_spec as load_pleat_spec
 from paperart.pleat_clicker.validate import validate_layout as validate_pleat_layout
+from paperart.poly_cat.designs import list_designs as list_poly_cat_designs
+from paperart.poly_cat.designs import load_design as load_poly_cat_design
+from paperart.poly_cat.designs.base import PolyCatSkin
+from paperart.poly_cat.layout import PolyCatSheetBundle
+from paperart.poly_cat.layout import build_sheets as build_poly_cat_sheets
+from paperart.poly_cat.preview import build_preview_html as build_poly_cat_preview
+from paperart.poly_cat.spec import PolyCatSpec
+from paperart.poly_cat.spec import load_spec as load_poly_cat_spec
+from paperart.poly_cat.validate import validate_layout as validate_poly_cat_layout
 from paperart.presets import validate_safe_name
 from paperart.printer import default_printer_name
 
@@ -43,6 +52,7 @@ DEFAULT_PIANO_SPEC_PATH = ROOT / "specs" / "piano" / "standard.json"
 DEFAULT_PLEAT_SPEC_PATH = ROOT / "specs" / "pleat_clicker" / "large.json"
 SPRING_PLEAT_SPEC_PATH = ROOT / "specs" / "pleat_clicker" / "large_spring.json"
 WALL_WING_PLEAT_SPEC_PATH = ROOT / "specs" / "pleat_clicker" / "large_wall_wing.json"
+DEFAULT_POLY_CAT_SPEC_PATH = ROOT / "specs" / "poly_cat" / "standard.json"
 
 
 def _add_common_output_args(parser: argparse.ArgumentParser, default_out: str) -> None:
@@ -111,6 +121,19 @@ def parse_args() -> argparse.Namespace:
         help="Use 4-side wall-glued upward-lambda wings with taped spring creases (specs/pleat_clicker/large_wall_wing.json).",
     )
     _add_common_output_args(pleat_ap, "dist/pleat_clicker/<slug>")
+
+    cat_ap = subparsers.add_parser("poly_cat", help="Build A4 1-sheet 26-face round low-poly cat templates.")
+    cat_ap.add_argument(
+        "--spec",
+        default=None,
+        help="Path to JSON dimension spec (defaults to specs/poly_cat/standard.json).",
+    )
+    cat_ap.add_argument(
+        "--preview",
+        action="store_true",
+        help="Export standalone zero-CDN 3D interactive preview HTML alongside sheets.",
+    )
+    _add_common_output_args(cat_ap, "dist/poly_cat/<slug>")
     return ap.parse_args()
 
 
@@ -414,6 +437,86 @@ def _run_pleat_clicker(args: argparse.Namespace) -> int:
     return 0
 
 
+def _run_poly_cat(args: argparse.Namespace) -> int:
+    if args.list:
+        for name in list_poly_cat_designs():
+            print(name)
+        return 0
+
+    targets = list(args.targets)
+    if args.design:
+        targets.append(args.design)
+    if not targets:
+        targets = ["poc_blank"]
+    if args.out and len(targets) > 1:
+        print("[ERROR] --out cannot be combined with multiple targets.", file=sys.stderr)
+        return 1
+
+    prepared: list[tuple[PolyCatSpec, PolyCatSkin, str, str, PolyCatSheetBundle]] = []
+    seen_slugs: dict[str, str] = {}
+    spec_path = Path(args.spec) if args.spec is not None else DEFAULT_POLY_CAT_SPEC_PATH
+    spec = load_poly_cat_spec(spec_path)
+    for target in targets:
+        skin = load_poly_cat_design(target)
+        slug = validate_safe_name(getattr(skin, "output_slug", skin.name), "output directory name")
+        if slug in seen_slugs:
+            print(
+                f"[ERROR] Output slug collision '{slug}' between '{seen_slugs[slug]}' and '{target}'.", file=sys.stderr
+            )
+            return 1
+        seen_slugs[slug] = target
+        sheets = build_poly_cat_sheets(spec, skin)
+        report = validate_poly_cat_layout(sheets)
+        for w in report.warnings:
+            print(f"[WARN] ({target}) {w}")
+        if not report.ok:
+            for e in report.errors:
+                print(f"[ERROR] ({target}) {e}", file=sys.stderr)
+            return 1
+        prepared.append((spec, skin, target, slug, sheets))
+
+    dist_root = (ROOT / "dist" / "poly_cat").resolve()
+    for spec, skin, target, slug, sheets in prepared:
+        out_dir = _resolve_out_dir(dist_root, slug, args.out, "dist/poly_cat/")
+        result = write_and_export_sheets(
+            spec.page,
+            f"{skin.title} (A4 1:1)",
+            slug,
+            f"PaperArt poly_cat {slug} ({spec.name})",
+            sheets.pages_svg,
+            out_dir,
+            pdf=args.pdf,
+            png=args.png,
+            dpi=args.dpi,
+            do_print=args.do_print,
+            print_dry_run=args.print_dry_run,
+            printer=args.printer,
+            print_dpi=args.print_dpi,
+        )
+        preview_path: Path | None = None
+        if args.preview:
+            preview_path = out_dir / f"{slug}_3d_preview.html"
+            preview_path.write_text(
+                build_poly_cat_preview(spec, sheets.mesh, title=skin.title, preset=skin.preset_data()),
+                encoding="utf-8",
+            )
+        print(f"OK: {target} -> {slug} ({spec.name}, {len(sheets.pages_svg)} page(s))")
+        print(
+            f"  Body     : {spec.body.total_width_mm:g} x {spec.body.depth_mm:g} x {spec.body.height_mm:g} mm "
+            "(26 faces: 8 band + 2x9 caps)"
+        )
+        print(f"  SVG/HTML : {result.out_dir}")
+        if preview_path is not None:
+            print(f"  3D HTML  : {preview_path}")
+        if result.pdf_path is not None:
+            print(f"  PDF      : {result.pdf_path}")
+        if result.png_paths:
+            print(f"  PNG      : {', '.join(str(p) for p in result.png_paths)}")
+        if result.print_output is not None:
+            print(f"  PRINT    : {result.print_output}")
+    return 0
+
+
 def main() -> int:
     args = parse_args()
     if args.craft == "clicker":
@@ -422,6 +525,8 @@ def main() -> int:
         return _run_piano(args)
     if args.craft == "pleat_clicker":
         return _run_pleat_clicker(args)
+    if args.craft == "poly_cat":
+        return _run_poly_cat(args)
     raise ValueError(f"Unsupported craft: {args.craft}")
 
 

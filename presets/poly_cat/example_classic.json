@@ -1,0 +1,81 @@
+{
+  "name": "example_classic",
+  "title": "Round Poly Cat (Cream Milk-Tea)",
+  "style": {
+    "cut_color": "#2f2a27",
+    "fold_color": "#9b9188",
+    "guide_color": "#b8afa6",
+    "hatch_color": "#cfc6bc",
+    "text_color": "#2f2a27",
+    "muted_text_color": "#665e57",
+    "show_guides_on_art": false,
+    "bleed_mm": 1.0
+  },
+  "colors": {
+    "default": "#fff8ef",
+    "band_bottom": "#f5ede2",
+    "ear_r_front": "#f1be95",
+    "ear_r_outer": "#e5ab7d",
+    "ear_r_back": "#db9e6e",
+    "ear_r_base": "#fff8ef",
+    "ear_l_front": "#f1be95",
+    "ear_l_outer": "#e5ab7d",
+    "ear_l_back": "#db9e6e",
+    "ear_l_base": "#fff8ef",
+    "ear_inner": "#f7cbd2",
+    "tail": "#f1be95",
+    "tail_tip": "#e5ab7d"
+  },
+  "face": {
+    "eye_color": "#3d312d",
+    "blush_color": "#f8bcc8",
+    "nose_color": "#e596a6",
+    "eye_u": 0.56,
+    "eye_v": 0.12,
+    "eye_rx_mm": 2.15,
+    "eye_ry_mm": 2.4,
+    "draw_front_paws": true
+  },
+  "spots": [
+    {
+      "face": "band_top",
+      "color": "#f3c7a1",
+      "u": 0.0,
+      "v": -0.05,
+      "rx_mm": 5.8,
+      "ry_mm": 4.4
+    },
+    {
+      "face": "band_back_slope",
+      "color": "#f3c7a1",
+      "u": 0.0,
+      "v": 0.0,
+      "rx_mm": 6.4,
+      "ry_mm": 4.2
+    },
+    {
+      "face": "band_back",
+      "color": "#f5d4b7",
+      "u": 0.0,
+      "v": 0.12,
+      "rx_mm": 5.2,
+      "ry_mm": 3.8
+    },
+    {
+      "face": "cap_r_side",
+      "color": "#f1be95",
+      "y": -1.5,
+      "z": -1.0,
+      "rx_mm": 5.6,
+      "ry_mm": 4.6
+    },
+    {
+      "face": "cap_l_side",
+      "color": "#f1be95",
+      "y": 1.5,
+      "z": -1.2,
+      "rx_mm": 5.4,
+      "ry_mm": 4.5
+    }
+  ]
+}
