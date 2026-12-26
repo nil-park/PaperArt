@@ -641,7 +641,8 @@ def _draw_wall_wing_diagram(x: float, y: float, w: float, h: float, spec: PleatC
 
     items.append(text(cx, py(sh_y + k.upper_wall_mm / 2.0), f"{k.width_mm:g}×{k.upper_wall_mm:g}", "tiny"))
     items.append(text(px(-hw) - 5.2, py((ay + glue_bottom) / 2.0), f"풀칠{k.floor_tab_depth_mm:g}", "tiny"))
-    items.append(text(px(-hw) - 5.2, py(glue_bottom / 2.0), f"여유{glue_bottom:g}", "tiny"))
+    if glue_bottom > 1e-6:
+        items.append(text(px(-hw) - 5.2, py(glue_bottom / 2.0), f"여유{glue_bottom:g}", "tiny"))
     items.append(text(px(hw) + 5.2, py(ay), f"높이{ay:g}", "tiny"))
     items.append(text(cx, py(ay / 2.0), f"날개 {seg:g}+{seg:g}mm", "tiny"))
     # Leader callout outside the right housing wall so "테이프" never touches wall lines.
@@ -657,6 +658,12 @@ def _draw_wall_wing_legend_and_steps(x: float, y: float, spec: PleatClickerSpec)
     assert ww is not None
     k = spec.keycap
     floor_gap = ww.anchor_height_mm - k.floor_tab_depth_mm
+    glue_range = "바닥 접는 선까지" if floor_gap <= 1e-6 else f"바닥에서 {floor_gap:g}mm 위"
+    step_5 = (
+        "5. 모서리 탭을 붙이기 전 벽을 하나씩 기울여 W1~W4 아랫변은 바닥 모서리에, 접는 선 양 끝은 표시 2곳에 맞춰 빗금 면을 붙입니다."
+        if floor_gap <= 1e-6
+        else "5. 모서리 탭을 붙이기 전 벽을 하나씩 기울여 W1~W4 빗금 면을 표시선에 붙입니다."
+    )
     hole_step = (
         f"뚜껑({spec.housing.hole_mm:g}×{spec.housing.hole_mm:g})과 "
         f"바닥({ww.bottom_hole_mm:g}×{ww.bottom_hole_mm:g}) 구멍"
@@ -685,13 +692,13 @@ def _draw_wall_wing_legend_and_steps(x: float, y: float, spec: PleatClickerSpec)
         text(
             x,
             y + 35.6,
-            f"   그 아래 {k.floor_tab_depth_mm:g}mm 구간을 표시합니다(바닥에서 {floor_gap:g}mm 위).",
+            f"   그 아래 {k.floor_tab_depth_mm:g}mm 구간({glue_range})을 표시합니다.",
             "small",
         ),
         text(
             x,
             y + 40.8,
-            "5. 모서리 탭을 붙이기 전 벽을 하나씩 기울여 W1~W4 빗금 면을 표시선에 붙입니다.",
+            step_5,
             "small",
         ),
         text(

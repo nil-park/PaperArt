@@ -379,6 +379,12 @@ def test_wall_wing_spec_parity_layout_and_pin_marks() -> None:
         assert svg.count('class="pin-cross"') == 16
         assert "십자 4곳" not in svg
         assert "바닥 구멍" in svg
+        assert "여유0" not in svg
+        assert "바닥에서 0mm 위" not in svg
+        assert "바닥 접는 선까지" in svg
+        assert "바닥 모서리에" in svg
+        assert "표시 2곳에" in svg
+        assert "풀칠8" in svg
 
         # Verify bottom hole cut rect is actually rendered at the centered hole coordinates.
         cut_rects = [
@@ -421,6 +427,14 @@ def test_wall_wing_spec_parity_layout_and_pin_marks() -> None:
     for actual, expected in zip(hs.wall_pin_marks, expected_marks, strict=True):
         assert actual == pytest.approx(expected)
 
+    # Verify non-flush glue tab branch renders clearance margin and legacy step text.
+    gap_spec = replace(spec, keycap=replace(spec.keycap, floor_tab_depth_mm=6.0))
+    gap_svg = build_sheets(gap_spec, load_design("poc_blank")).pages_svg[0]
+    assert "풀칠6" in gap_svg
+    assert "여유2" in gap_svg
+    assert "바닥에서 2mm 위" in gap_svg
+    assert "바닥 모서리에" not in gap_svg
+
 
 def test_wall_wing_validation_rejects_bad_dimensions_and_conflicts() -> None:
     spec = load_spec(WALL_WING_SPEC)
@@ -444,8 +458,8 @@ def test_wall_wing_validation_rejects_bad_dimensions_and_conflicts() -> None:
     knee_hits_lid = replace(spec, keycap=replace(spec.keycap, pleat_segment_mm=12.0))
     assert any("knee peak" in e for e in validate_spec(knee_hits_lid).errors)
 
-    tab_hits_floor = replace(spec, keycap=replace(spec.keycap, floor_tab_depth_mm=7.5))
-    assert any("clearance below anchor" in e for e in validate_spec(tab_hits_floor).errors)
+    tab_hits_floor = replace(spec, keycap=replace(spec.keycap, floor_tab_depth_mm=8.5))
+    assert any("anchor_height_mm" in e for e in validate_spec(tab_hits_floor).errors)
 
     zero_bottom_hole = replace(spec, wall_wing=replace(spec.wall_wing, bottom_hole_mm=0.0))
     assert any("must be > 0" in e for e in validate_spec(zero_bottom_hole).errors)

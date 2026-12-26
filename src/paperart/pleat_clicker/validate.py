@@ -18,7 +18,6 @@ from .spec import PleatClickerSpec
 
 _KNEE_MARGIN_MM = 1.0
 _WALL_WING_RESTORE_MARGIN_MM = 2.0
-_WALL_WING_FLOOR_GAP_MM = 1.0
 _WALL_WING_LID_MARGIN_MM = 1.0
 _BOTTOM_HOLE_MIN_RIM_MM = 5.0
 
@@ -79,10 +78,10 @@ def validate_spec(spec: PleatClickerSpec) -> ValidationReport:
                 f"{_WALL_WING_RESTORE_MARGIN_MM:g} mm above anchor ({ww.anchor_height_mm:g} mm) "
                 "to prevent over-center snap-through."
             )
-        if k.floor_tab_depth_mm <= 0 or k.floor_tab_depth_mm > ww.anchor_height_mm - _WALL_WING_FLOOR_GAP_MM + 1e-6:
+        if k.floor_tab_depth_mm <= 0 or k.floor_tab_depth_mm > ww.anchor_height_mm + 1e-6:
             errors.append(
-                f"Wall glue tab depth ({k.floor_tab_depth_mm:g} mm) must leave >= "
-                f"{_WALL_WING_FLOOR_GAP_MM:g} mm clearance below anchor ({ww.anchor_height_mm:g} mm)."
+                f"Wall glue tab depth ({k.floor_tab_depth_mm:g} mm) must be in "
+                f"(0, anchor_height_mm={ww.anchor_height_mm:g}]."
             )
         pocket = spec.pocket_width_mm
         wing_len = k.max_shoulder_height_mm
