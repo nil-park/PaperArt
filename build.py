@@ -18,6 +18,16 @@ from paperart.clicker.spec import ClickerSpec
 from paperart.clicker.spec import load_spec as load_clicker_spec
 from paperart.clicker.validate import validate_layout as validate_clicker_layout
 from paperart.export import write_and_export_sheets
+from paperart.kaleidocycle.designs import list_designs as list_kaleidocycle_designs
+from paperart.kaleidocycle.designs import load_design as load_kaleidocycle_design
+from paperart.kaleidocycle.designs.base import KaleidocycleSkin
+from paperart.kaleidocycle.layout import KaleidocycleSheetBundle
+from paperart.kaleidocycle.layout import build_sheets as build_kaleidocycle_sheets
+from paperart.kaleidocycle.preview import build_preview_html as build_kaleidocycle_preview
+from paperart.kaleidocycle.spec import KaleidocycleSpec
+from paperart.kaleidocycle.spec import load_spec as load_kaleidocycle_spec
+from paperart.kaleidocycle.validate import validate_layout as validate_kaleidocycle_layout
+from paperart.kaleidocycle.validate import validate_spec as validate_kaleidocycle_spec
 from paperart.piano.designs import list_designs as list_piano_designs
 from paperart.piano.designs import load_design as load_piano_design
 from paperart.piano.designs.base import PianoSkin
@@ -39,6 +49,7 @@ from paperart.presets import validate_safe_name
 from paperart.printer import default_printer_name
 
 DEFAULT_CLICKER_SPEC_PATH = ROOT / "specs" / "clicker" / "standard.json"
+DEFAULT_KALEIDOCYCLE_SPEC_PATH = ROOT / "specs" / "kaleidocycle" / "standard.json"
 DEFAULT_PIANO_SPEC_PATH = ROOT / "specs" / "piano" / "standard.json"
 DEFAULT_POLY_CAT_SPEC_PATH = ROOT / "specs" / "poly_cat" / "standard.json"
 
@@ -76,6 +87,19 @@ def parse_args() -> argparse.Namespace:
         help="Path to JSON dimension spec (defaults to specs/clicker/standard.json).",
     )
     _add_common_output_args(clicker_ap, "dist/clicker/<slug>")
+
+    kc_ap = subparsers.add_parser("kaleidocycle", help="Build A4 1-sheet 6-tetrahedron kaleidocycle templates.")
+    kc_ap.add_argument(
+        "--spec",
+        default=None,
+        help="Path to JSON dimension spec (defaults to specs/kaleidocycle/standard.json).",
+    )
+    kc_ap.add_argument(
+        "--preview",
+        action="store_true",
+        help="Export standalone zero-CDN 3D interactive preview HTML alongside sheets.",
+    )
+    _add_common_output_args(kc_ap, "dist/kaleidocycle/<slug>")
 
     piano_ap = subparsers.add_parser("piano", help="Build A4 3-sheet 1-octave mini piano templates.")
     piano_ap.add_argument(
@@ -183,6 +207,91 @@ def _run_clicker(args: argparse.Namespace) -> int:
             f"clearance {spec.clearance_per_side_mm:g} mm/side)"
         )
         print(f"  SVG/HTML : {result.out_dir}")
+        if result.pdf_path is not None:
+            print(f"  PDF      : {result.pdf_path}")
+        if result.png_paths:
+            print(f"  PNG      : {', '.join(str(p) for p in result.png_paths)}")
+        if result.print_output is not None:
+            print(f"  PRINT    : {result.print_output}")
+    return 0
+
+
+def _run_kaleidocycle(args: argparse.Namespace) -> int:
+    if args.list:
+        for name in list_kaleidocycle_designs():
+            print(name)
+        return 0
+
+    targets = list(args.targets)
+    if args.design:
+        targets.append(args.design)
+    if not targets:
+        targets = ["poc_blank"]
+    if args.out and len(targets) > 1:
+        print("[ERROR] --out cannot be combined with multiple targets.", file=sys.stderr)
+        return 1
+
+    prepared: list[tuple[KaleidocycleSpec, KaleidocycleSkin, str, str, KaleidocycleSheetBundle]] = []
+    seen_slugs: dict[str, str] = {}
+    spec_path = Path(args.spec) if args.spec is not None else DEFAULT_KALEIDOCYCLE_SPEC_PATH
+    spec = load_kaleidocycle_spec(spec_path)
+    spec_report = validate_kaleidocycle_spec(spec)
+    if not spec_report.ok:
+        for e in spec_report.errors:
+            print(f"[ERROR] ({spec.name}) {e}", file=sys.stderr)
+        return 1
+    for target in targets:
+        skin = load_kaleidocycle_design(target)
+        slug = validate_safe_name(getattr(skin, "output_slug", skin.name), "output directory name")
+        if slug in seen_slugs:
+            print(
+                f"[ERROR] Output slug collision '{slug}' between '{seen_slugs[slug]}' and '{target}'.", file=sys.stderr
+            )
+            return 1
+        seen_slugs[slug] = target
+        sheets = build_kaleidocycle_sheets(spec, skin)
+        report = validate_kaleidocycle_layout(spec, sheets.net, reserved=sheets.reserved, bleed=sheets.bleed_mm)
+        for w in report.warnings:
+            print(f"[WARN] ({target}) {w}")
+        if not report.ok:
+            for e in report.errors:
+                print(f"[ERROR] ({target}) {e}", file=sys.stderr)
+            return 1
+        prepared.append((spec, skin, target, slug, sheets))
+
+    dist_root = (ROOT / "dist" / "kaleidocycle").resolve()
+    for spec, skin, target, slug, sheets in prepared:
+        out_dir = _resolve_out_dir(dist_root, slug, args.out, "dist/kaleidocycle/")
+        result = write_and_export_sheets(
+            spec.page,
+            f"{skin.title} (A4 1:1)",
+            slug,
+            f"PaperArt kaleidocycle {slug} ({spec.name})",
+            sheets.pages_svg,
+            out_dir,
+            pdf=args.pdf,
+            png=args.png,
+            dpi=args.dpi,
+            do_print=args.do_print,
+            print_dry_run=args.print_dry_run,
+            printer=args.printer,
+            print_dpi=args.print_dpi,
+        )
+        preview_path: Path | None = None
+        if args.preview:
+            preview_path = out_dir / f"{slug}_3d_preview.html"
+            preview_path.write_text(
+                build_kaleidocycle_preview(spec, sheets.net, skin),
+                encoding="utf-8",
+            )
+        print(f"OK: {target} -> {slug} ({spec.name}, {len(sheets.pages_svg)} page(s))")
+        print(
+            f"  Ring     : edge {spec.ring.edge_mm:g} mm, col {spec.ring.col_width_mm:.1f} mm "
+            f"(ratio {spec.ring.width_ratio:g}, inner hole r={spec.ring.inner_radius_mm:.2f} mm)"
+        )
+        print(f"  SVG/HTML : {result.out_dir}")
+        if preview_path is not None:
+            print(f"  3D HTML  : {preview_path}")
         if result.pdf_path is not None:
             print(f"  PDF      : {result.pdf_path}")
         if result.png_paths:
@@ -369,6 +478,8 @@ def main() -> int:
     args = parse_args()
     if args.craft == "clicker":
         return _run_clicker(args)
+    if args.craft == "kaleidocycle":
+        return _run_kaleidocycle(args)
     if args.craft == "piano":
         return _run_piano(args)
     if args.craft == "poly_cat":

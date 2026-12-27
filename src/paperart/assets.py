@@ -193,7 +193,7 @@ def circle_letter_top(
     )
 
 
-def _resolve_path(raw_path: str, base_dir: Path | None) -> Path:
+def resolve_asset_path(raw_path: str, base_dir: Path | None) -> Path:
     p = Path(raw_path)
     if p.is_absolute():
         return p.resolve()
@@ -206,6 +206,22 @@ def _resolve_path(raw_path: str, base_dir: Path | None) -> Path:
     return p.resolve()
 
 
+def svg_data_uri(path: Path, tokens: dict[str, str] | None = None) -> str:
+    """Encode an SVG file as a data URI after optional {{token}} substitution."""
+    raw = path.read_text(encoding="utf-8")
+    token_map = tokens or {}
+
+    def replace(match: re.Match[str]) -> str:
+        key = match.group(1)
+        if key not in token_map:
+            raise ValueError(f"Missing token '{key}' for SVG icon {path.name}")
+        return escape(str(token_map[key]), quote=True)
+
+    rendered = _PLACEHOLDER_RE.sub(replace, raw)
+    encoded = base64.b64encode(rendered.encode("utf-8")).decode("ascii")
+    return f"data:image/svg+xml;base64,{encoded}"
+
+
 def _embed_templated_svg(
     path: Path,
     x: float,
@@ -216,21 +232,12 @@ def _embed_templated_svg(
     fit: str,
     pixelated: bool,
 ) -> str:
-    raw = path.read_text(encoding="utf-8")
-
-    def replace(match: re.Match[str]) -> str:
-        key = match.group(1)
-        if key not in tokens:
-            raise ValueError(f"Missing token '{key}' for SVG icon {path.name}")
-        return escape(str(tokens[key]), quote=True)
-
-    rendered = _PLACEHOLDER_RE.sub(replace, raw)
-    encoded = base64.b64encode(rendered.encode("utf-8")).decode("ascii")
+    href = svg_data_uri(path, tokens)
     par = {"cover": "xMidYMid slice", "contain": "xMidYMid meet", "stretch": "none"}[fit]
     style = ' style="image-rendering:pixelated"' if pixelated else ""
     return (
         f'<image x="{fmt(x)}" y="{fmt(y)}" width="{fmt(w)}" height="{fmt(h)}" '
-        f'preserveAspectRatio="{par}"{style} href="data:image/svg+xml;base64,{encoded}"/>'
+        f'preserveAspectRatio="{par}"{style} href="{href}"/>'
     )
 
 
@@ -246,7 +253,7 @@ def icon_panel(
     parts: list[str] = []
     if cfg.get("bg_color"):
         parts.append(solid_panel(w, h, cfg["bg_color"], bleed=bleed))
-    icon_path = _resolve_path(str(cfg["path"]), preset_dir)
+    icon_path = resolve_asset_path(str(cfg["path"]), preset_dir)
     if not icon_path.exists():
         raise FileNotFoundError(f"Icon file not found: {icon_path}")
     inset = float(cfg.get("inset_mm", 0.0))
@@ -311,7 +318,7 @@ def render_fill(
     if kind == "icon":
         return icon_panel(cfg, w, h, bleed=bleed, preset_dir=preset_dir)
     if kind == "image":
-        img_path = _resolve_path(cfg["path"], preset_dir)
+        img_path = resolve_asset_path(cfg["path"], preset_dir)
         b = bleed if cfg.get("include_bleed", True) else 0.0
         return embed_image_rect(
             img_path,

@@ -1,0 +1,44 @@
+{
+  "name": "example_classic",
+  "title": "6-Ring Kaleidocycle Classic",
+  "style": {
+    "cut_color": "#222222",
+    "fold_color": "#4e4e4e",
+    "guide_color": "#888888",
+    "hatch_color": "#c0c0c0",
+    "text_color": "#222222",
+    "muted_text_color": "#555555",
+    "show_guides_on_art": false,
+    "bleed_mm": 0.8
+  },
+  "bands": [
+    {
+      "label": "Sun",
+      "bg_color": "#ffe680",
+      "path": "icons/face_sun.svg",
+      "scale": 1.0,
+      "fit": "cover"
+    },
+    {
+      "label": "Star",
+      "bg_color": "#ffc9a3",
+      "path": "icons/face_star.svg",
+      "scale": 1.0,
+      "fit": "cover"
+    },
+    {
+      "label": "Mint",
+      "bg_color": "#bcecd6",
+      "path": "icons/face_mint.svg",
+      "scale": 1.0,
+      "fit": "cover"
+    },
+    {
+      "label": "Wave",
+      "bg_color": "#b8e2fa",
+      "path": "icons/face_wave.svg",
+      "scale": 1.0,
+      "fit": "cover"
+    }
+  ]
+}

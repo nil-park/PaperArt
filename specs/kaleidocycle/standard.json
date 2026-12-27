@@ -1,0 +1,30 @@
+{
+  "name": "kaleidocycle_standard",
+  "description": "6-tetrahedron hexa-kaleidocycle (A4 landscape 1-page, a=42mm, w/a=1.05, 8 mountain diagonals + 6 bidirectional hinges)",
+  "page": {
+    "width_mm": 297.0,
+    "height_mm": 210.0,
+    "safe_margin_mm": 8.0
+  },
+  "paper": {
+    "gsm": 120,
+    "thickness_mm": 0.14
+  },
+  "ring": {
+    "edge_mm": 42.0,
+    "width_ratio": 1.05,
+    "theta0_deg": -90.0
+  },
+  "tabs": {
+    "tube_hinge_gap_mm": 1.0,
+    "end_tab_depth_mm": 10.0,
+    "end_tab_taper_mm": 5.5
+  },
+  "print": {
+    "bleed_mm": 0.8,
+    "ruler_mm": 50.0,
+    "cut_stroke_mm": 0.35,
+    "fold_stroke_mm": 0.25,
+    "guide_stroke_mm": 0.16
+  }
+}
