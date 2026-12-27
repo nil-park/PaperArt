@@ -365,6 +365,37 @@ def _check_access_hole_clear(bundle: PolyCatSheetBundle, errors: list[str]) -> N
         errors.append("access hole overlaps tail glue tab region on band_bottom")
 
 
+def _min_polys_clearance_mm(polys_a: list[tuple[Point, ...]], polys_b: list[tuple[Point, ...]]) -> float:
+    """Return -1.0 if any polygons overlap in area, otherwise the minimum cut-edge separation in mm."""
+    for pa in polys_a:
+        for pb in polys_b:
+            if polys_have_area_overlap(pa, pb):
+                return -1.0
+    best = float("inf")
+    for pa in polys_a:
+        for pb in polys_b:
+            nb = len(pb)
+            for p in pa:
+                for k in range(nb):
+                    d = _dist_pt_to_segment(p, pb[k], pb[(k + 1) % nb])
+                    best = min(best, d)
+            na = len(pa)
+            for p in pb:
+                for k in range(na):
+                    d = _dist_pt_to_segment(p, pa[k], pa[(k + 1) % na])
+                    best = min(best, d)
+    return best
+
+
+def _rect_poly(box: BBox) -> tuple[Point, ...]:
+    x0, y0, x1, y1 = box
+    return ((x0, y0), (x1, y0), (x1, y1), (x0, y1))
+
+
+def _expand_bbox(box: BBox, margin: float) -> BBox:
+    return (box[0] - margin, box[1] - margin, box[2] + margin, box[3] + margin)
+
+
 def validate_layout(bundle: PolyCatSheetBundle) -> ValidationReport:
     errors: list[str] = []
     warnings: list[str] = []
@@ -384,14 +415,33 @@ def validate_layout(bundle: PolyCatSheetBundle) -> ValidationReport:
         _check_folded_tabs_contained(piece, errors)
         check_bbox_in_page(piece.name, piece.bbox, bundle.spec.page, errors)
 
-    items: list[tuple[str, BBox]] = [(p.name, p.bbox) for p in bundle.all_pieces] + list(bundle.reserved)
     for rname, rbox in bundle.reserved:
         check_bbox_in_page(rname, rbox, bundle.spec.page, errors)
 
-    for i in range(len(items)):
-        for j in range(i + 1, len(items)):
-            na, ba = items[i]
-            nb, bb = items[j]
+    # Allow diagonal interlocking of pieces as long as actual polygons keep >= 2.0mm clearance.
+    piece_polys = {p.name: [f.points for f in p.faces] + [t.points for t in p.tabs] for p in bundle.all_pieces}
+    pieces = bundle.all_pieces
+    for i in range(len(pieces)):
+        for j in range(i + 1, len(pieces)):
+            na, nb = pieces[i].name, pieces[j].name
+            if not rects_overlap(_expand_bbox(pieces[i].bbox, 2.0), pieces[j].bbox):
+                continue
+            gap = _min_polys_clearance_mm(piece_polys[na], piece_polys[nb])
+            if gap < 2.0:
+                errors.append(f"Layout overlap/too close between '{na}' and '{nb}' (clearance {gap:.2f} mm < 2.0 mm)")
+
+    for p in pieces:
+        for rname, rbox in bundle.reserved:
+            if not rects_overlap(_expand_bbox(p.bbox, 1.0), rbox):
+                continue
+            gap = _min_polys_clearance_mm(piece_polys[p.name], [_rect_poly(rbox)])
+            if gap < 1.0:
+                errors.append(f"Layout overlap/too close between '{p.name}' and '{rname}' (clearance {gap:.2f} mm)")
+
+    for i in range(len(bundle.reserved)):
+        for j in range(i + 1, len(bundle.reserved)):
+            na, ba = bundle.reserved[i]
+            nb, bb = bundle.reserved[j]
             if rects_overlap(ba, bb):
                 errors.append(f"Layout overlap between '{na}' and '{nb}' ({ba} vs {bb})")
 

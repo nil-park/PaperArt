@@ -24,6 +24,8 @@ from ..svg import Point, fmt, group, line, path_d, poly, text, wrap_svg
 from .designs.base import PolyCatSkin
 from .geometry import (
     BAND_FACE_NAMES,
+    BASE_FRONT_BOTTOM_LEN_MM,
+    BASE_FRONT_HEIGHT_MM,
     CatMesh,
     Vec3,
     build_cat_mesh,
@@ -139,6 +141,56 @@ def _dot2(a: Point, b: Point) -> float:
 
 def _shift_pts(pts: tuple[Point, ...], dx: float, dy: float) -> tuple[Point, ...]:
     return tuple((p[0] + dx, p[1] + dy) for p in pts)
+
+
+def _rotate_pt(p: Point, cx: float, cy: float, cos_a: float, sin_a: float) -> Point:
+    rx, ry = p[0] - cx, p[1] - cy
+    return (cx + rx * cos_a - ry * sin_a, cy + rx * sin_a + ry * cos_a)
+
+
+def _transform_piece(piece: NetPiece, dx: float = 0.0, dy: float = 0.0, rot_deg: float = 0.0) -> NetPiece:
+    """Translate and rotate every geometric feature of piece around its bbox center."""
+    if abs(dx) < 1e-9 and abs(dy) < 1e-9 and abs(rot_deg) < 1e-9:
+        return piece
+    cx = 0.5 * (piece.bbox[0] + piece.bbox[2])
+    cy = 0.5 * (piece.bbox[1] + piece.bbox[3])
+    rad = math.radians(rot_deg)
+    ca, sa = math.cos(rad), math.sin(rad)
+
+    def xpt(p: Point) -> Point:
+        rx, ry = _rotate_pt(p, cx, cy, ca, sa)
+        return (rx + dx, ry + dy)
+
+    def xpts(pts: tuple[Point, ...]) -> tuple[Point, ...]:
+        return tuple(xpt(p) for p in pts)
+
+    faces = [NetFace2D(f.fid, f.part, xpts(f.points), f.color_role) for f in piece.faces]
+    tabs = [TabPoly(t.code, t.kind, xpts(t.points), xpt(t.label_pos), t.label) for t in piece.tabs]
+    cut_paths = tuple((xpts(pts), closed) for pts, closed in piece.cut_paths)
+    fold_lines = tuple((xpt(a), xpt(b)) for a, b in piece.fold_lines)
+    guide_lines = tuple((xpt(a), xpt(b)) for a, b in piece.guide_lines)
+    guide_polys = tuple(xpts(gp) for gp in piece.guide_polys)
+    edge_labels = tuple((xpt(lp), lbl) for lp, lbl in piece.edge_labels)
+    access_hole = xpts(piece.access_hole) if piece.access_hole is not None else None
+    extra_holes = tuple(xpts(h) for h in piece.extra_holes)
+    folded_checks = tuple(
+        FoldedTabCheck(fc.label, xpts(fc.folded_pts), xpts(fc.target_poly), fc.target_name)
+        for fc in piece.folded_checks
+    )
+    return NetPiece(
+        name=piece.name,
+        faces=tuple(faces),
+        tabs=tuple(tabs),
+        cut_paths=cut_paths,
+        fold_lines=fold_lines,
+        guide_lines=guide_lines,
+        guide_polys=guide_polys,
+        edge_labels=edge_labels,
+        access_hole=access_hole,
+        bbox=_poly_bbox(faces, tabs),
+        extra_holes=extra_holes,
+        folded_checks=folded_checks,
+    )
 
 
 def _place_third_point_svg(a: Point, b: Point, len_ac: float, len_bc: float, left_of_ab: bool) -> Point:
@@ -776,13 +828,23 @@ def _svg_polyline(pts: list[Point], color: str, width_mm: float) -> str:
     )
 
 
-def _svg_w_mouth(cx: float, cy: float, color: str, half_span: float = 2.2, depth: float = 1.15) -> str:
+def _svg_w_mouth(
+    cx: float,
+    cy: float,
+    color: str,
+    half_span: float = 2.2,
+    depth: float = 1.15,
+    stroke_width_mm: float = 0.65,
+) -> str:
     d = (
         f"M {fmt(cx - half_span)} {fmt(cy - 0.25)} "
         f"Q {fmt(cx - half_span * 0.52)} {fmt(cy + depth)} {fmt(cx)} {fmt(cy - 0.45)} "
         f"Q {fmt(cx + half_span * 0.52)} {fmt(cy + depth)} {fmt(cx + half_span)} {fmt(cy - 0.25)}"
     )
-    return f'<path d="{d}" fill="none" stroke="{color}" stroke-width="0.65" stroke-linecap="round" stroke-linejoin="round"/>'
+    return (
+        f'<path d="{d}" fill="none" stroke="{color}" stroke-width="{fmt(stroke_width_mm)}" '
+        'stroke-linecap="round" stroke-linejoin="round"/>'
+    )
 
 
 def _render_css(spec: PolyCatSpec, skin: PolyCatSkin) -> str:
@@ -798,11 +860,11 @@ def _render_css(spec: PolyCatSpec, skin: PolyCatSkin) -> str:
       .tab-fill {{ fill: url(#hatch); stroke: none; }}
       .tab-bridge {{ fill: url(#hatch-soft); stroke: none; }}
       .tab-back {{ fill: #f9f9f9; stroke: none; }}
-      .title {{ font: 700 4.4px "Segoe UI", "Malgun Gothic", sans-serif; fill: {st.text_color}; }}
-      .subtitle {{ font: 400 2.35px "Segoe UI", "Malgun Gothic", sans-serif; fill: {st.muted_text_color}; }}
-      .part-label {{ font: 700 2.5px "Segoe UI", "Malgun Gothic", sans-serif; fill: {st.text_color}; }}
-      .small {{ font: 400 2.05px "Segoe UI", "Malgun Gothic", sans-serif; fill: {st.muted_text_color}; }}
-      .tiny {{ font: 400 1.75px "Segoe UI", "Malgun Gothic", sans-serif; fill: {st.muted_text_color}; }}
+      .title {{ font: 700 3.9px "Segoe UI", "Malgun Gothic", sans-serif; fill: {st.text_color}; }}
+      .subtitle {{ font: 400 2.1px "Segoe UI", "Malgun Gothic", sans-serif; fill: {st.muted_text_color}; }}
+      .part-label {{ font: 700 2.4px "Segoe UI", "Malgun Gothic", sans-serif; fill: {st.text_color}; }}
+      .small {{ font: 400 2.0px "Segoe UI", "Malgun Gothic", sans-serif; fill: {st.muted_text_color}; }}
+      .tiny {{ font: 400 1.7px "Segoe UI", "Malgun Gothic", sans-serif; fill: {st.muted_text_color}; }}
       .seam-lbl {{ font: 600 1.85px "Segoe UI", "Malgun Gothic", sans-serif; fill: {st.muted_text_color}; }}
       .dim {{ font: 400 1.95px "Segoe UI", "Malgun Gothic", sans-serif; fill: {st.text_color}; }}
     """
@@ -812,20 +874,29 @@ def build_sheets(spec: PolyCatSpec, skin: PolyCatSkin) -> PolyCatSheetBundle:
     mesh = build_cat_mesh(spec)
     preset = skin.preset_data()
 
-    # Top row: tab-free wrap band (left) + two closed 4-face tetrahedron ears (right).
-    band_ox, band_y_center = 14.0, 41.0
+    # Tightly packed A4 landscape layout for 1.4x scale: band top-left, ears stacked right,
+    # upright caps interlocked diagonally below band, vertical tail + 50mm rulers bottom-right.
+    band_ox, band_y_center = 10.0, 44.5
     band, panel_x0, panel_len, access_hole_rect = _build_band_piece(spec, mesh, band_ox, band_y_center)
-    ear_r = _build_ear_piece("R", spec, mesh, 212.0, 39.0)
-    ear_l = _build_ear_piece("L", spec, mesh, 260.0, 39.0)
+    ear_r = _transform_piece(_build_ear_piece("R", spec, mesh, 258.0, 31.0), rot_deg=90.0)
+    ear_l = _build_ear_piece("L", spec, mesh, 269.0, 86.0)
 
     # Middle/lower main area: 2+2 diagonal bridges (R: 4,8 / L: 2,6) complete the body frame.
-    cap_r_cx, cap_r_cy = 72.0, 118.0
+    cap_r_cx, cap_r_cy = 69.0, 131.0
     cap_r, basis_r, front_2d_r, min_w_r = _build_cap_piece("R", spec, mesh, cap_r_cx, cap_r_cy)
-    cap_l_cx, cap_l_cy = 184.0, 118.0
+    cap_l_cx, cap_l_cy = 179.0, 131.0
     cap_l, basis_l, front_2d_l, min_w_l = _build_cap_piece("L", spec, mesh, cap_l_cx, cap_l_cy)
 
-    # Right column: curled tail + vertical 50mm ruler.
-    tail, tail_tab = _build_tail_piece(spec, 248.0, 82.0)
+    # Right lower column: vertical curled tail alongside vertical/horizontal 50mm rulers.
+    tail_raw, tail_tab_raw = _build_tail_piece(spec, 0.0, 0.0)
+    tail_cx, tail_cy = 279.0, 146.0
+    tail = _transform_piece(
+        tail_raw,
+        dx=tail_cx - 0.5 * (tail_raw.bbox[0] + tail_raw.bbox[2]),
+        dy=tail_cy - 0.5 * (tail_raw.bbox[1] + tail_raw.bbox[3]),
+        rot_deg=90.0,
+    )
+    tail_tab = tail.tabs[0].points if tail.tabs else tail_tab_raw
 
     all_pieces = (band, cap_r, cap_l, ear_r, ear_l, tail)
 
@@ -931,14 +1002,25 @@ def build_sheets(spec: PolyCatSpec, skin: PolyCatSkin) -> PolyCatSheetBundle:
             bx = -sgn * (fc.eye_u + 0.12) * hw_bl
             by = -bv * hh
             f_items.append(_svg_ellipse(bx, by, fc.eye_rx_mm * 1.15, fc.eye_ry_mm * 0.55, fc.blush_color))
-        f_items.append(_svg_ellipse(0.0, -(fc.eye_v - 0.14) * hh, 0.90, 0.60, fc.nose_color))
-        f_items.append(_svg_w_mouth(0.0, -(fc.eye_v - 0.32) * hh, fc.eye_color))
+        face_s = plen / BASE_FRONT_HEIGHT_MM
+        f_items.append(_svg_ellipse(0.0, -(fc.eye_v - 0.14) * hh, 0.90 * face_s, 0.60 * face_s, fc.nose_color))
+        f_items.append(
+            _svg_w_mouth(
+                0.0,
+                -(fc.eye_v - 0.32) * hh,
+                fc.eye_color,
+                half_span=2.2 * face_s,
+                depth=1.15 * face_s,
+                stroke_width_mm=0.65 * face_s,
+            )
+        )
         decal_items.append(group(f_items, transform=f"translate({fmt(fcx)} {fmt(band_y_center)}) rotate(90)"))
 
         if fc.draw_front_paws:
             body_by_id = {f.fid: f for f in mesh.body_faces}
             for fid, q2 in (("cap_r_front", front_2d_r), ("cap_l_front", front_2d_l)):
                 _, _, _, inner_len, bottom_len, inner_slope = cap_front_mm_basis(body_by_id[fid])
+                paw_s = bottom_len / BASE_FRONT_BOTTOM_LEN_MM
                 outline, toe1, toe2 = front_paw_strokes_mm(inner_len, bottom_len, inner_slope)
                 qi2, si2, _, qj2 = q2
                 e_out_2 = _unit2(_sub2(si2, qi2))
@@ -954,9 +1036,9 @@ def build_sheets(spec: PolyCatSpec, skin: PolyCatSkin) -> PolyCatSheetBundle:
                 ) -> Point:
                     return (o[0] + pt_mm[0] * eo[0] + pt_mm[1] * eu[0], o[1] + pt_mm[0] * eo[1] + pt_mm[1] * eu[1])
 
-                decal_items.append(_svg_polyline([map_pt(p) for p in outline], fc.eye_color, 0.50))
-                decal_items.append(_svg_polyline([map_pt(p) for p in toe1], fc.eye_color, 0.42))
-                decal_items.append(_svg_polyline([map_pt(p) for p in toe2], fc.eye_color, 0.42))
+                decal_items.append(_svg_polyline([map_pt(p) for p in outline], fc.eye_color, 0.50 * paw_s))
+                decal_items.append(_svg_polyline([map_pt(p) for p in toe1], fc.eye_color, 0.42 * paw_s))
+                decal_items.append(_svg_polyline([map_pt(p) for p in toe2], fc.eye_color, 0.42 * paw_s))
 
     inner_col = preset.colors.get("ear_inner")
     if inner_col is not None:
@@ -997,70 +1079,83 @@ def build_sheets(spec: PolyCatSpec, skin: PolyCatSkin) -> PolyCatSheetBundle:
         guides.append(text((hx0 + hx1) / 2.0, (hy0 + hy1) / 2.0 - 0.4, "마무리", "tiny", text_anchor="middle"))
         guides.append(text((hx0 + hx1) / 2.0, (hy0 + hy1) / 2.0 + 1.8, "구멍", "tiny", text_anchor="middle"))
 
-    tail_tab_note = text(
-        tail.tabs[0].label_pos[0] - 4.0,
-        tail.tabs[0].label_pos[1] + 7.0,
-        "꼬리 탭: 뒷면 풀칠",
-        "tiny",
-    )
+    cap_r_bot_y = max(p[1] for f in cap_r.faces if f.fid == "cap_r_bottom" for p in f.points)
+    cap_l_bot_y = max(p[1] for f in cap_l.faces if f.fid == "cap_l_bottom" for p in f.points)
+
+    tail_tab_note = text(tail_cx, tail.bbox[1] - 1.2, "꼬리 탭: 뒷면 풀칠", "tiny", text_anchor="middle")
 
     labels = [
-        text(14.0, 13.0, f"{skin.title} — A4 1:1 (배율 100%)", "title"),
+        text(10.0, 12.2, f"{skin.title} — A4 1:1 (100%)", "title"),
         text(
-            14.0,
-            17.5,
+            10.0,
+            16.2,
             (
-                f"몸통 26면(교차 뚜껑 2조각 + 겉띠 1) · "
+                f"몸통 26면(교차 뚜껑 2 + 겉띠 1) · "
                 f"{spec.body.total_width_mm:.1f}×{spec.body.depth_mm:.1f}×{spec.body.height_mm:.1f}mm · "
-                "닫힌 4면체 귀 2 · 꼬리 1 · 권장 80~120g/m²"
+                "귀 2 · 꼬리 1 · 권장 80~120g/m²"
             ),
             "subtitle",
         ),
-        text(band_ox, band_y_center - 16.5, "겉 몸통 띠 (양옆 탭 없음 · 끝 탭 BC 하나로 감싸 붙임)", "part-label"),
-        text(194.0, 39.0, "우 귀", "part-label", text_anchor="end"),
-        text(242.0, 39.0, "좌 귀", "part-label", text_anchor="end"),
-        text(cap_r_cx, 174.0, "오른쪽 뚜껑 (다리 4·8 + 탭 1·2·3·5·6·7)", "part-label", text_anchor="middle"),
-        text(cap_l_cx, 174.0, "왼쪽 뚜껑 (다리 2·6 + 탭 1·3·4·5·7·8)", "part-label", text_anchor="middle"),
-        text(248.0, 77.5, "꼬리 (말아 뒤로 컬)", "part-label"),
+        text(band_ox, band.bbox[1] - 1.8, "겉 몸통 띠 (양옆 탭 없음 · 끝 탭 BC 하나로 감싸 붙임)", "part-label"),
+        text(ear_r.bbox[0] - 2.0, 31.0, "우 귀", "part-label", text_anchor="end"),
+        text(269.0, ear_l.bbox[1] - 2.0, "좌 귀", "part-label", text_anchor="middle"),
+        text(
+            cap_r_cx + 12.0,
+            cap_r_bot_y + 11.5,
+            "오른쪽 뚜껑 (다리 4·8 + 탭 1·2·3·5·6·7)",
+            "part-label",
+            text_anchor="middle",
+        ),
+        text(
+            cap_l_cx + 12.0,
+            cap_l_bot_y + 11.5,
+            "왼쪽 뚜껑 (다리 2·6 + 탭 1·3·4·5·7·8)",
+            "part-label",
+            text_anchor="middle",
+        ),
+        text(tail_cx, tail.bbox[1] - 4.0, "꼬리 (말아 뒤로 컬)", "part-label", text_anchor="middle"),
         tail_tab_note,
     ]
 
-    inst_x, inst_y = 14.0, 183.5
+    inst_x, inst_y = 124.0, 10.6
     instructions = [
-        line(inst_x, inst_y - 3.0, inst_x + 11.0, inst_y - 3.0, "cut"),
-        text(inst_x + 13.0, inst_y - 2.3, "실선: 자르기", "small"),
-        line(inst_x + 31.0, inst_y - 3.0, inst_x + 42.0, inst_y - 3.0, "fold"),
-        text(inst_x + 44.0, inst_y - 2.3, "회색 점선: 산접기", "small"),
-        line(inst_x + 69.0, inst_y - 3.0, inst_x + 80.0, inst_y - 3.0, "guide"),
-        text(inst_x + 82.0, inst_y - 2.3, "파란 점선: 부착 위치", "small"),
-        f'<rect x="{fmt(inst_x + 109.0)}" y="{fmt(inst_y - 4.4)}" width="7.5" height="2.8" class="tab-fill"/>',
-        text(inst_x + 118.0, inst_y - 2.3, "빗금: 인쇄면 풀칠", "small"),
+        line(inst_x, inst_y, inst_x + 7.5, inst_y, "cut"),
+        text(inst_x + 9.0, inst_y + 0.6, "실선: 자르기", "tiny"),
+        line(inst_x + 24.5, inst_y, inst_x + 32.0, inst_y, "fold"),
+        text(inst_x + 33.5, inst_y + 0.6, "점선: 산접기", "tiny"),
+        line(inst_x + 49.0, inst_y, inst_x + 56.5, inst_y, "guide"),
+        text(inst_x + 58.0, inst_y + 0.6, "파란 선: 부착 위치", "tiny"),
+        f'<rect x="{fmt(inst_x + 77.0)}" y="{fmt(inst_y - 1.1)}" width="5.8" height="2.2" class="tab-fill"/>',
+        text(inst_x + 84.0, inst_y + 0.6, "빗금: 인쇄면 풀칠", "tiny"),
         text(
             inst_x,
-            inst_y + 3.8,
-            "1. 회색 점선만 눌러 자국을 내고 실선을 오립니다. 귀 2개를 4면체로 완성해 뚜껑 파란 삼각형에 바닥면으로 붙입니다.",
-            "small",
+            inst_y + 4.0,
+            "1. 회색 점선만 눌러 자국을 내고 오립니다. 귀 2개를 4면체로 완성해 파란 삼각형에 바닥으로 붙입니다.",
+            "tiny",
         ),
         text(
             inst_x,
-            inst_y + 8.6,
-            "2. 두 뚜껑을 삼각 옆 탭으로 오목하게 접은 뒤, 다리(우 4·8, 좌 2·6)를 반대쪽 탭에 붙여 바디 프레임을 완성합니다.",
-            "small",
+            inst_y + 7.2,
+            "2. 두 뚜껑을 삼각 탭으로 오목하게 접은 뒤 다리(우 4·8, 좌 2·6)를 반대쪽 탭에 붙여 프레임을 완성합니다.",
+            "tiny",
         ),
         text(
             inst_x,
-            inst_y + 13.4,
+            inst_y + 10.4,
             "3. 탭 없는 겉 띠는 얼굴 면부터 붙여 뒤쪽 BC로 닫고, 꼬리(뒷면 풀칠)를 바닥 뒤쪽 파란 선에 붙입니다.",
-            "small",
+            "tiny",
         ),
     ]
 
-    ruler_h = draw_ruler(210.0, 189.0, spec.print.ruler_mm, vertical=False)
-    ruler_v = draw_ruler(279.0, 134.0, spec.print.ruler_mm, vertical=True)
+    ruler_h_x, ruler_h_y = 206.0, 192.0
+    ruler_v_x, ruler_v_y = 260.0, 132.0
+    ruler_h = draw_ruler(ruler_h_x, ruler_h_y, spec.print.ruler_mm, vertical=False)
+    ruler_v = draw_ruler(ruler_v_x, ruler_v_y, spec.print.ruler_mm, vertical=True)
     reserved: tuple[tuple[str, BBox], ...] = (
-        ("instructions", (inst_x, inst_y - 5.5, inst_x + 190.0, inst_y + 16.5)),
-        ("ruler_h", (208.0, 185.0, 210.0 + spec.print.ruler_mm + 9.0, 198.0)),
-        ("ruler_v", (274.0, 129.0, 287.0, 134.0 + spec.print.ruler_mm + 3.0)),
+        ("title", (10.0, 8.2, 118.0, 18.0)),
+        ("instructions", (inst_x, inst_y - 2.0, inst_x + 99.0, inst_y + 11.4)),
+        ("ruler_h", (ruler_h_x - 2.0, ruler_h_y - 4.0, ruler_h_x + spec.print.ruler_mm + 9.0, ruler_h_y + 9.0)),
+        ("ruler_v", (ruler_v_x - 5.0, ruler_v_y - 5.0, ruler_v_x + 8.0, ruler_v_y + spec.print.ruler_mm + 3.0)),
     )
 
     body = [

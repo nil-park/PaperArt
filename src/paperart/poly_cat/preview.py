@@ -8,7 +8,15 @@ from html import escape
 from typing import TypedDict
 
 from .designs.base import CatPresetData
-from .geometry import CatMesh, Face3D, Vec3, cap_front_mm_basis, cap_side_basis, front_paw_strokes_mm
+from .geometry import (
+    BASE_FRONT_HEIGHT_MM,
+    CatMesh,
+    Face3D,
+    Vec3,
+    cap_front_mm_basis,
+    cap_side_basis,
+    front_paw_strokes_mm,
+)
 from .spec import PolyCatSpec
 
 DEFAULT_ROLE_COLORS: dict[str, str] = {
@@ -231,13 +239,17 @@ def _build_decals(mesh: CatMesh, preset: CatPresetData | None) -> list[_DecalPay
                     ),
                 }
             )
+        fp = ff.vertices
+        tm = (0.5 * (fp[0][0] + fp[1][0]), 0.5 * (fp[0][1] + fp[1][1]), 0.5 * (fp[0][2] + fp[1][2]))
+        bm = (0.5 * (fp[2][0] + fp[3][0]), 0.5 * (fp[2][1] + fp[3][1]), 0.5 * (fp[2][2] + fp[3][2]))
+        face_s = math.hypot(tm[1] - bm[1], tm[2] - bm[2]) / BASE_FRONT_HEIGHT_MM
         decals.append(
             {
                 "kind": "poly",
                 "part": "band_front",
                 "c": fc.nose_color,
                 "w": 1.0,
-                "v": _ellipse_on_band_face(ff, 0.0, fc.eye_v - 0.14, 0.90, 0.60, 12),
+                "v": _ellipse_on_band_face(ff, 0.0, fc.eye_v - 0.14, 0.90 * face_s, 0.60 * face_s, 12),
             }
         )
         decals.append(
@@ -246,7 +258,7 @@ def _build_decals(mesh: CatMesh, preset: CatPresetData | None) -> list[_DecalPay
                 "part": "band_front",
                 "c": fc.eye_color,
                 "w": 1.6,
-                "v": _sampled_w_mouth_3d(ff, fc.eye_v - 0.32),
+                "v": _sampled_w_mouth_3d(ff, fc.eye_v - 0.32, half_span=2.2 * face_s, depth=1.15 * face_s),
             }
         )
         if fc.draw_front_paws:
@@ -442,20 +454,25 @@ def build_preview_html(
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       const w = rect.width, h = rect.height;
       const cx = w / 2, cy = h / 2 + 12;
-      const scale = Math.min(w, h) / 92 * (zoom / 6.2);
+      const fitSpan = Math.max(92, DATA.dims.width * 1.56);
+      const scale = Math.min(w, h) / fitSpan * (zoom / 6.2);
 
       ctx.fillStyle = "#f7f8fa";
       ctx.fillRect(0, 0, w, h);
 
       const fz = DATA.floorZ;
+      const gHalf = Math.ceil((DATA.dims.width * 0.62) / 12) * 12;
+      const gSpan = Math.ceil((DATA.dims.depth * 0.88) / 12) * 12;
       ctx.strokeStyle = "#e3e8ee";
       ctx.lineWidth = 1;
-      for (let g = -36; g <= 36; g += 12) {{
-        const a = project([g, -40, fz], cx, cy, scale);
-        const b = project([g, 40, fz], cx, cy, scale);
+      for (let g = -gHalf; g <= gHalf; g += 12) {{
+        const a = project([g, -gSpan, fz], cx, cy, scale);
+        const b = project([g, gSpan, fz], cx, cy, scale);
         ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke();
-        const c = project([-36, g, fz], cx, cy, scale);
-        const d = project([36, g, fz], cx, cy, scale);
+      }}
+      for (let g = -gSpan; g <= gSpan; g += 12) {{
+        const c = project([-gHalf, g, fz], cx, cy, scale);
+        const d = project([gHalf, g, fz], cx, cy, scale);
         ctx.beginPath(); ctx.moveTo(c[0], c[1]); ctx.lineTo(d[0], d[1]); ctx.stroke();
       }}
 

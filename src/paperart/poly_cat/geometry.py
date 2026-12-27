@@ -169,15 +169,21 @@ def cap_front_mm_basis(face: Face3D) -> tuple[Vec3, Vec3, Vec3, float, float, fl
     return orig, e_out, e_up, inner_len, bottom_len, inner_slope
 
 
+# Reference front-panel metrics from the original 1.0x body so nose, mouth, and paws scale with body size.
+BASE_FRONT_BOTTOM_LEN_MM = 20.45
+BASE_FRONT_HEIGHT_MM = 21.59
+
+
 def front_paw_strokes_mm(
     inner_len: float,
     bottom_len: float,
     inner_slope: float,
 ) -> tuple[list[Vec2], list[Vec2], list[Vec2]]:
-    """Return a round tucked front paw cleared >= 1.5mm from all edges of cap_r/l_front."""
-    _ = (inner_len, bottom_len, inner_slope)
-    cx, cy = 6.4, 4.4
-    r = 2.1
+    """Return a round tucked front paw scaled to cap_r/l_front and cleared >= 1.5mm from all edges."""
+    _ = (inner_len, inner_slope)
+    s = bottom_len / BASE_FRONT_BOTTOM_LEN_MM
+    cx, cy = 6.4 * s, 4.4 * s
+    r = 2.1 * s
     ang = math.radians(212.0)
     ux, uy = math.cos(ang), math.sin(ang)
     nx, ny = -uy, ux
@@ -185,14 +191,14 @@ def front_paw_strokes_mm(
     def pt(lx: float, ly: float) -> Vec2:
         return (cx + lx * ux + ly * nx, cy + lx * uy + ly * ny)
 
-    outline: list[Vec2] = [pt(-4.6, r)]
+    outline: list[Vec2] = [pt(-4.6 * s, r)]
     steps = 16
     for k in range(steps + 1):
         t = math.radians(90.0 - 180.0 * (k / steps))
         outline.append(pt(r * math.cos(t), r * math.sin(t)))
-    outline.append(pt(-3.0, -r))
-    toe1 = [pt(r - 0.05, 0.7), pt(r - 1.35, 0.7)]
-    toe2 = [pt(r - 0.05, -0.7), pt(r - 1.35, -0.7)]
+    outline.append(pt(-3.0 * s, -r))
+    toe1 = [pt(r - 0.05 * s, 0.7 * s), pt(r - 1.35 * s, 0.7 * s)]
+    toe2 = [pt(r - 0.05 * s, -0.7 * s), pt(r - 1.35 * s, -0.7 * s)]
     return outline, toe1, toe2
 
 

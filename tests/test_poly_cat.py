@@ -42,7 +42,7 @@ def test_standard_mesh_integrity() -> None:
     # Face tilts upward and forehead is wider than floor.
     front = next(f for f in mesh.body_faces if f.fid == "band_front")
     assert math.degrees(math.atan2(front.normal[2], front.normal[1])) > 12.0
-    assert spec.body.half_width_at_z(21.8) > spec.body.floor_half_width_mm + 2.0
+    assert spec.body.half_width_at_z(max(p[1] for p in spec.body.profile_yz)) > spec.body.floor_half_width_mm + 2.0
 
 
 def test_layout_validation_passes_builtin_and_classic() -> None:
@@ -93,7 +93,9 @@ def test_validate_spec_rejects_invalid_inputs() -> None:
         replace(base, net=replace(base.net, access_hole_depth_mm=18.0)),
         replace(base, print=replace(base.print, bleed_mm=math.nan)),
         replace(base, tail=replace(base.tail, curl_segments=True)),  # type: ignore[arg-type]
-        replace(base, tail=replace(base.tail, base_width_mm=24.0)),  # exceeds floor width
+        replace(
+            base, tail=replace(base.tail, base_width_mm=2.0 * base.body.floor_half_width_mm + 2.0)
+        ),  # exceeds floor width
         replace(base, body=replace(base.body, cap_scale=1.0)),
         replace(base, body=replace(base.body, taper_x_per_z=0.6)),
         replace(base, body=replace(base.body, scale_center_yz=(99.0, 0.0))),
@@ -252,7 +254,10 @@ def test_decal_orientation_3d_matches_2d_and_caps_mirror() -> None:
     assert len(inner_polys) == 2
 
     # 5. Drawn front paws exist in actual SVG output, match horizontal & vertical mirror, and stay clear of seams.
-    paw_paths = re.findall(r'<path d="([^"]+)" fill="none" stroke="#3d312d" stroke-width="(?:0\.5|0\.42)"', svg)
+    paw_paths = re.findall(
+        r'<path d="(M [0-9.-]+ [0-9.-]+ L [^"]+)" fill="none" stroke="#3d312d"',
+        svg,
+    )
     assert len(paw_paths) == 6  # (outline + 2 toes) * 2 caps
     first_pts: list[tuple[float, float]] = []
     for d_str in paw_paths:
@@ -271,9 +276,24 @@ def test_tail_net_matches_analytic_width_profile() -> None:
     spec = load_spec(STANDARD_SPEC)
     bundle = build_sheets(spec, load_design("poc_blank"))
     outer = bundle.tail.cut_paths[0][0]
-    ys_at_tip = [p[1] for p in outer if abs(p[0] - max(q[0] for q in outer)) < 1e-6]
-    assert max(ys_at_tip) - min(ys_at_tip) < 1e-6
+    # Tail is rotated vertically (90 deg) on the sheet, so its rounded tip sits at max y.
+    tip_y = max(p[1] for p in outer)
+    xs_at_tip = [p[0] for p in outer if abs(p[1] - tip_y) < 1e-6]
+    assert max(xs_at_tip) - min(xs_at_tip) < 1e-6
     assert tail_width_at(0.0, spec) == pytest.approx(spec.tail.base_width_mm)
+
+
+def test_clearance_broadphase_catches_near_miss_reserved_box() -> None:
+    spec = load_spec(STANDARD_SPEC)
+    bundle = build_sheets(spec, load_design("example_classic"))
+    assert validate_layout(bundle).ok
+    # Place a reserved box 0.5mm left of ear_r (no bbox overlap, but violates 1.0mm clearance).
+    ex0, ey0, _, ey1 = bundle.ear_r.bbox
+    tight_reserved = (*bundle.reserved, ("near_miss", (ex0 - 5.5, ey0, ex0 - 0.5, ey1)))
+    bad = replace(bundle, reserved=tight_reserved)
+    report = validate_layout(bad)
+    assert not report.ok
+    assert any("near_miss" in err for err in report.errors)
 
 
 def test_preview_html_is_zero_cdn() -> None:
