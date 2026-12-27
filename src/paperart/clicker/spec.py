@@ -1,8 +1,9 @@
-"""Typed specification model loaded from JSON (single source of truth)."""
+"""Typed specification model for the 1-key wall-wing clicker."""
 
 from __future__ import annotations
 
 import json
+import math
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -18,68 +19,59 @@ class PaperSpec:
 @dataclass(frozen=True)
 class KeycapSpec:
     width_mm: float
-    height_mm: float
-    tab_depth_mm: float
-    tab_taper_mm: float
+    upper_wall_mm: float
+    rest_shoulder_height_mm: float
+    travel_mm: float
+    pleat_segment_mm: float
+    floor_tab_depth_mm: float
+    floor_tab_taper_mm: float
+    upper_corner_tab_depth_mm: float
+    upper_corner_tab_taper_mm: float
+
+    @property
+    def rest_top_height_mm(self) -> float:
+        return self.rest_shoulder_height_mm + self.upper_wall_mm
+
+    @property
+    def max_shoulder_height_mm(self) -> float:
+        return 2.0 * self.pleat_segment_mm
+
+    @property
+    def arm_length_mm(self) -> float:
+        return self.upper_wall_mm + 2.0 * self.pleat_segment_mm + self.floor_tab_depth_mm
 
     @property
     def net_span_mm(self) -> float:
-        """Outer bounding square width/height of one pinwheel keycap net."""
+        return self.width_mm + 2.0 * self.arm_length_mm
+
+
+@dataclass(frozen=True)
+class HousingSpec:
+    hole_mm: float
+    rim_mm: float
+    height_mm: float
+    tab_depth_mm: float
+    tab_taper_mm: float
+    lid_front_tab_inset_mm: float
+    lid_side_tab_inset_mm: float
+
+    @property
+    def width_mm(self) -> float:
+        return self.hole_mm + 2.0 * self.rim_mm
+
+    @property
+    def net_width_mm(self) -> float:
+        return self.tab_depth_mm + self.width_mm + self.height_mm + self.width_mm + self.height_mm
+
+    @property
+    def net_height_mm(self) -> float:
         return self.width_mm + 2.0 * self.height_mm
 
 
 @dataclass(frozen=True)
-class BaseSpec:
-    count: int
-    hole_mm: float
-    hole_gap_mm: float
-    margin_left_mm: float
-    margin_right_mm: float
-    margin_top_mm: float
-    margin_bottom_mm: float
-    height_mm: float
-    bottom_tab_depth_mm: float
-    bottom_tab_taper_mm: float
-    corner_tab_depth_mm: float
-    corner_tab_taper_mm: float
-
-    @property
-    def width_mm(self) -> float:
-        return (
-            self.margin_left_mm
-            + self.count * self.hole_mm
-            + (self.count - 1) * self.hole_gap_mm
-            + self.margin_right_mm
-        )
-
-    @property
-    def depth_mm(self) -> float:
-        return self.margin_top_mm + self.hole_mm + self.margin_bottom_mm
-
-    @property
-    def net_width_mm(self) -> float:
-        return self.width_mm + 2.0 * self.height_mm + 2.0 * self.bottom_tab_depth_mm
-
-    @property
-    def net_height_mm(self) -> float:
-        return 2.0 * self.depth_mm + 2.0 * self.height_mm + self.bottom_tab_depth_mm
-
-
-@dataclass(frozen=True)
-class SpringSpec:
-    width_mm: float
-    cells: int
-    target_rest_min_mm: float
-    target_rest_max_mm: float
-
-    @property
-    def length_mm(self) -> float:
-        return self.width_mm * self.cells
-
-    @property
-    def fold_layers(self) -> int:
-        """Paper layers in a fully compressed L-interlock stack (both strips)."""
-        return 2 * self.cells
+class WallWingSpec:
+    anchor_height_mm: float
+    bottom_hole_mm: float
 
 
 @dataclass(frozen=True)
@@ -98,13 +90,48 @@ class ClickerSpec:
     page: PageSpec
     paper: PaperSpec
     keycap: KeycapSpec
-    base: BaseSpec
-    spring: SpringSpec
+    housing: HousingSpec
+    wall_wing: WallWingSpec
     print: PrintSpec
 
     @property
     def clearance_per_side_mm(self) -> float:
-        return (self.base.hole_mm - self.keycap.width_mm) / 2.0
+        return (self.housing.hole_mm - self.keycap.width_mm) / 2.0
+
+    @property
+    def rest_protrusion_mm(self) -> float:
+        return self.keycap.rest_top_height_mm - self.housing.height_mm
+
+    @property
+    def pocket_width_mm(self) -> float:
+        return (self.housing.width_mm - self.keycap.width_mm) / 2.0
+
+    @property
+    def pressed_shoulder_height_mm(self) -> float:
+        return self.keycap.rest_shoulder_height_mm - self.keycap.travel_mm
+
+    @property
+    def wall_wing_natural_stop_mm(self) -> float | None:
+        wing_len = self.keycap.max_shoulder_height_mm
+        pocket = self.pocket_width_mm
+        if wing_len <= pocket:
+            return None
+        return self.wall_wing.anchor_height_mm + math.sqrt(wing_len**2 - pocket**2)
+
+    def wall_wing_knee_pos_mm(self, shoulder_height_mm: float) -> tuple[float, float] | None:
+        seg = self.keycap.pleat_segment_mm
+        pocket = self.pocket_width_mm
+        dy = shoulder_height_mm - self.wall_wing.anchor_height_mm
+        dist = math.hypot(pocket, dy)
+        half = dist / 2.0
+        if dist == 0.0 or half >= seg:
+            return None
+        h = math.sqrt(seg**2 - half**2)
+        hw = self.housing.width_mm / 2.0
+        kw = self.keycap.width_mm / 2.0
+        kx = (hw + kw) / 2.0 + h * (dy / dist)
+        ky = (self.wall_wing.anchor_height_mm + shoulder_height_mm) / 2.0 + h * (pocket / dist)
+        return (kx, ky)
 
 
 def load_spec(path: str | Path) -> ClickerSpec:
@@ -115,7 +142,7 @@ def load_spec(path: str | Path) -> ClickerSpec:
         page=PageSpec(**data["page"]),
         paper=PaperSpec(**data["paper"]),
         keycap=KeycapSpec(**data["keycap"]),
-        base=BaseSpec(**data["base"]),
-        spring=SpringSpec(**data["spring"]),
+        housing=HousingSpec(**data["housing"]),
+        wall_wing=WallWingSpec(**data["wall_wing"]),
         print=PrintSpec(**data["print"]),
     )

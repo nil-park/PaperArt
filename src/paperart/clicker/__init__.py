@@ -1,1 +1,1 @@
-"""Paper keycap clicker net generator."""
+"""1-key wall-wing clicker generator package."""

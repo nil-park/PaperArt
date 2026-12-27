@@ -1,6 +1,6 @@
 {
-  "name": "pleat_clicker_large_spring",
-  "description": "1-key oversized pleated keycap clicker with 2-leg zigzag paper spring extension and 4x top stiffeners (A4 landscape 1-page)",
+  "name": "clicker_standard",
+  "description": "1-key 4-side wall-glued upward-lambda wing clicker with taped spring creases and bottom access hole (A4 landscape 1-page)",
   "page": {
     "width_mm": 297.0,
     "height_mm": 210.0,
@@ -15,9 +15,9 @@
     "upper_wall_mm": 12.0,
     "rest_shoulder_height_mm": 18.0,
     "travel_mm": 8.0,
-    "pleat_segment_mm": 10.0,
+    "pleat_segment_mm": 8.5,
     "floor_tab_depth_mm": 8.0,
-    "floor_tab_taper_mm": 8.5,
+    "floor_tab_taper_mm": 0.0,
     "upper_corner_tab_depth_mm": 7.0,
     "upper_corner_tab_taper_mm": 2.5
   },
@@ -30,15 +30,9 @@
     "lid_front_tab_inset_mm": 1.0,
     "lid_side_tab_inset_mm": 1.0
   },
-  "stiffener": {
-    "size_mm": 24.0,
-    "count": 4
-  },
-  "spring": {
-    "width_mm": 22.0,
-    "cell_pitch_mm": 11.0,
-    "cells": 12,
-    "count": 2
+  "wall_wing": {
+    "anchor_height_mm": 8.0,
+    "bottom_hole_mm": 30.0
   },
   "print": {
     "bleed_mm": 0.0,

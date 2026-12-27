@@ -1,4 +1,4 @@
-"""Data-driven DesignSkin loaded from single preset JSON or bundle manifest.json."""
+"""Data-driven ClickerSkin loaded from JSON preset or bundle manifest.json."""
 
 from __future__ import annotations
 
@@ -8,75 +8,69 @@ from typing import Any, cast
 
 from ...assets import render_fill
 from ...presets import ThemeStyle, merge_dicts, validate_safe_name
-from .base import BaseSkin, BaseTopCtx, PanelCtx, SpringCtx
+from .base import BaseClickerSkin, HousingTopCtx, PanelCtx
 
 
-class PresetSkin(BaseSkin):
-    """Generic skin backed purely by declarative JSON + SVG/PNG icons (no per-variation Python)."""
+class ClickerPresetSkin(BaseClickerSkin):
+    """Declarative JSON skin for the 1-key wall-wing clicker."""
 
     def __init__(self, data: dict[str, Any], source_dir: Path | None = None, output_slug: str | None = None) -> None:
-        if "name" not in data or "keycaps" not in data:
-            raise ValueError("Preset JSON must define 'name' and 'keycaps'.")
+        if "name" not in data or "keycap" not in data:
+            raise ValueError("Clicker preset JSON must define 'name' and 'keycap'.")
         self.name = validate_safe_name(str(data["name"]), "preset name")
         self.output_slug = validate_safe_name(output_slug, "output slug") if output_slug else self.name
         self.title = str(data.get("title", self.name))
         self._source_dir = source_dir
         self._style = ThemeStyle(**data.get("style", {}))
-        self._base: dict[str, Any] = data.get("base", {})
-        self._spring: dict[str, Any] = data.get("spring", {})
-        self._keycaps: list[dict[str, Any]] = data["keycaps"]
-
-    def _keycap_cfg(self, index: int | None) -> dict[str, Any]:
-        if not self._keycaps:
-            return {}
-        return self._keycaps[(index or 0) % len(self._keycaps)]
+        self._keycap: dict[str, Any] = data.get("keycap", {})
+        self._housing: dict[str, Any] = data.get("housing", {})
 
     def style(self) -> ThemeStyle:
         return self._style
 
+    def _paint(self, cfg: Any, w: float, h: float, bleed: float, side: Any = None) -> str:
+        if not isinstance(cfg, dict):
+            return ""
+        return render_fill(cast(dict[str, Any], cfg), w, h, bleed=bleed, side=side, preset_dir=self._source_dir)
+
     def paint_keycap_top(self, ctx: PanelCtx) -> str:
-        cfg = self._keycap_cfg(ctx.index).get("top")
-        return render_fill(cfg, ctx.width, ctx.height, bleed=ctx.bleed, preset_dir=self._source_dir) if cfg else ""
+        return self._paint(self._keycap.get("top"), ctx.width, ctx.height, ctx.bleed)
 
     def paint_keycap_wall(self, ctx: PanelCtx) -> str:
-        cfg = self._keycap_cfg(ctx.index).get("wall")
-        return (
-            render_fill(cfg, ctx.width, ctx.height, bleed=ctx.bleed, side=ctx.side, preset_dir=self._source_dir)
-            if cfg
-            else ""
-        )
+        return self._paint(self._keycap.get("wall"), ctx.width, ctx.height, ctx.bleed, side=ctx.side)
 
-    def paint_base_top(self, ctx: BaseTopCtx) -> str:
-        cfg = self._base.get("top")
-        return render_fill(cfg, ctx.width, ctx.height, bleed=ctx.bleed, preset_dir=self._source_dir) if cfg else ""
+    def paint_pleat_upper(self, ctx: PanelCtx) -> str:
+        cfg = self._keycap.get("pleat_upper") or self._keycap.get("wall")
+        return self._paint(cfg, ctx.width, ctx.height, ctx.bleed, side=ctx.side)
 
-    def paint_base_wall(self, ctx: PanelCtx) -> str:
-        cfg = self._base.get("wall")
-        return (
-            render_fill(cfg, ctx.width, ctx.height, bleed=ctx.bleed, side=ctx.side, preset_dir=self._source_dir)
-            if cfg
-            else ""
-        )
+    def paint_pleat_lower(self, ctx: PanelCtx) -> str:
+        cfg = self._keycap.get("pleat_lower") or self._keycap.get("pleat_upper") or self._keycap.get("wall")
+        return self._paint(cfg, ctx.width, ctx.height, ctx.bleed, side=ctx.side)
 
-    def paint_base_bottom(self, ctx: PanelCtx) -> str:
-        cfg = self._base.get("bottom")
-        return render_fill(cfg, ctx.width, ctx.height, bleed=ctx.bleed, preset_dir=self._source_dir) if cfg else ""
+    def paint_housing_top(self, ctx: HousingTopCtx) -> str:
+        return self._paint(self._housing.get("top"), ctx.width, ctx.height, ctx.bleed)
 
-    def paint_spring_strip(self, ctx: SpringCtx) -> str:
-        cfg = self._spring.get(ctx.pair) or self._spring.get("default")
-        return render_fill(cfg, ctx.length, ctx.width, bleed=0.0, preset_dir=self._source_dir) if cfg else ""
+    def paint_housing_wall(self, ctx: PanelCtx) -> str:
+        return self._paint(self._housing.get("wall"), ctx.width, ctx.height, ctx.bleed, side=ctx.side)
+
+    def paint_housing_bottom(self, ctx: PanelCtx) -> str:
+        return self._paint(self._housing.get("bottom"), ctx.width, ctx.height, ctx.bleed)
+
+    def paint_housing_tab(self, ctx: PanelCtx) -> str:
+        cfg = self._housing.get("tab") or self._housing.get("wall")
+        return self._paint(cfg, ctx.width, ctx.height, ctx.bleed, side=ctx.side)
 
 
-def load_preset_json(path: str | Path) -> PresetSkin:
+def load_preset_json(path: str | Path) -> ClickerPresetSkin:
     p = Path(path).resolve()
     data = json.loads(p.read_text(encoding="utf-8"))
-    skin = PresetSkin(data, source_dir=p.parent)
+    skin = ClickerPresetSkin(data, source_dir=p.parent)
     if skin.name != p.stem:
         raise ValueError(f"Preset 'name' ({skin.name}) must match filename stem ({p.stem}).")
     return skin
 
 
-def load_bundle_variant(manifest_path: str | Path, variant_name: str) -> PresetSkin:
+def load_bundle_variant(manifest_path: str | Path, variant_name: str) -> ClickerPresetSkin:
     mp = Path(manifest_path).resolve()
     manifest = json.loads(mp.read_text(encoding="utf-8"))
     bundle_name = validate_safe_name(str(manifest.get("bundle", mp.parent.name)), "bundle name")
@@ -89,4 +83,4 @@ def load_bundle_variant(manifest_path: str | Path, variant_name: str) -> PresetS
     merged = merge_dicts(defaults, cast(dict[str, Any], variants[variant_name]))
     merged.setdefault("name", f"{bundle_name}_{variant_name}")
     merged["name"] = validate_safe_name(str(merged["name"]), "variant preset name")
-    return PresetSkin(merged, source_dir=mp.parent, output_slug=f"{bundle_name}_{variant_name}")
+    return ClickerPresetSkin(merged, source_dir=mp.parent, output_slug=f"{bundle_name}_{variant_name}")

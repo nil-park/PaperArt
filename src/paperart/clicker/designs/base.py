@@ -1,121 +1,53 @@
-"""Plugin interface for custom paper keycap clicker design skins.
-
-Every design hook draws inside an upright local coordinate system (0, 0)..(w, h)
-in millimeters. The renderer applies panel rotation and <clipPath> automatically
-so skins never need to compute fold orientations or clip against tabs/holes.
-"""
+"""Plugin interface for custom 1-key wall-wing clicker skins."""
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
-from pathlib import Path
-from typing import Literal, Protocol
+from dataclasses import dataclass
+from typing import Protocol
 
-from ...assets import Side, embed_image_rect, image_data_uri
+from ...assets import Side
 from ...presets import ThemeStyle
 
-__all__ = ["BaseSkin", "BaseTopCtx", "DesignSkin", "HoleRect", "PanelCtx", "SpringCtx", "ThemeStyle"]
+__all__ = ["BaseClickerSkin", "ClickerSkin", "HousingTopCtx", "PanelCtx", "ThemeStyle"]
 
 
 @dataclass(frozen=True)
 class PanelCtx:
-    """Upright local rectangle (0, 0) .. (width, height) in mm.
-
-    For wall panels, y=0 always touches the TOP face edge and y=height faces the
-    bottom when folded into a 3D box.
-    """
-
-    part: Literal["keycap_top", "keycap_wall", "base_wall", "base_bottom"]
+    part: str  # "keycap_top" | "keycap_wall" | "pleat_upper" | "pleat_lower" | "housing_wall" | "housing_bottom" | "housing_tab"
     width: float
     height: float
     bleed: float = 0.0
-    index: int | None = None
     side: Side | None = None
-    visible_height_mm: float | None = None
-
-    def image_data_uri(self, path: str | Path) -> str:
-        return image_data_uri(path)
-
-    def embed_image(
-        self,
-        path: str | Path,
-        include_bleed: bool = False,
-        fit: Literal["cover", "contain", "stretch"] = "cover",
-        pixelated: bool = False,
-    ) -> str:
-        b = self.bleed if include_bleed else 0.0
-        return embed_image_rect(path, -b, -b, self.width + 2 * b, self.height + 2 * b, fit=fit, pixelated=pixelated)
 
 
 @dataclass(frozen=True)
-class HoleRect:
-    index: int
-    x: float
-    y: float
-    size: float
-
-
-@dataclass(frozen=True)
-class BaseTopCtx:
+class HousingTopCtx:
     width: float
     height: float
     bleed: float
-    holes: tuple[HoleRect, ...]
-    margin_left: float
-    margin_right: float
-    margin_top: float
-    margin_bottom: float
-    extra: dict[str, str] = field(default_factory=dict[str, str])
-
-    def embed_image(
-        self,
-        path: str | Path,
-        include_bleed: bool = False,
-        fit: Literal["cover", "contain", "stretch"] = "cover",
-        pixelated: bool = False,
-    ) -> str:
-        b = self.bleed if include_bleed else 0.0
-        return embed_image_rect(path, -b, -b, self.width + 2 * b, self.height + 2 * b, fit=fit, pixelated=pixelated)
+    hole_x: float
+    hole_y: float
+    hole_size: float
 
 
-@dataclass(frozen=True)
-class SpringCtx:
-    """Normalized local frame (0, 0) .. (length, width) in mm regardless of page orientation."""
-
-    index: int  # 0-based keycap slot
-    pair: Literal["A", "B"]
-    name: str
-    width: float
-    length: float
-    cells: int
-
-    def embed_image(
-        self,
-        path: str | Path,
-        fit: Literal["cover", "contain", "stretch"] = "cover",
-        pixelated: bool = False,
-    ) -> str:
-        return embed_image_rect(path, 0.0, 0.0, self.length, self.width, fit=fit, pixelated=pixelated)
-
-
-class DesignSkin(Protocol):
+class ClickerSkin(Protocol):
     name: str
     title: str
 
     def style(self) -> ThemeStyle: ...
     def paint_keycap_top(self, ctx: PanelCtx) -> str: ...
     def paint_keycap_wall(self, ctx: PanelCtx) -> str: ...
-    def paint_base_top(self, ctx: BaseTopCtx) -> str: ...
-    def paint_base_wall(self, ctx: PanelCtx) -> str: ...
-    def paint_base_bottom(self, ctx: PanelCtx) -> str: ...
-    def paint_spring_strip(self, ctx: SpringCtx) -> str: ...
+    def paint_pleat_upper(self, ctx: PanelCtx) -> str: ...
+    def paint_pleat_lower(self, ctx: PanelCtx) -> str: ...
+    def paint_housing_top(self, ctx: HousingTopCtx) -> str: ...
+    def paint_housing_wall(self, ctx: PanelCtx) -> str: ...
+    def paint_housing_bottom(self, ctx: PanelCtx) -> str: ...
+    def paint_housing_tab(self, ctx: PanelCtx) -> str: ...
 
 
-class BaseSkin:
-    """Convenient default implementation returning empty artwork layers."""
-
+class BaseClickerSkin:
     name = "base"
-    title = "Base Skin"
+    title = "Base Clicker Skin"
 
     def style(self) -> ThemeStyle:
         return ThemeStyle()
@@ -126,14 +58,20 @@ class BaseSkin:
     def paint_keycap_wall(self, ctx: PanelCtx) -> str:
         return ""
 
-    def paint_base_top(self, ctx: BaseTopCtx) -> str:
+    def paint_pleat_upper(self, ctx: PanelCtx) -> str:
         return ""
 
-    def paint_base_wall(self, ctx: PanelCtx) -> str:
+    def paint_pleat_lower(self, ctx: PanelCtx) -> str:
         return ""
 
-    def paint_base_bottom(self, ctx: PanelCtx) -> str:
+    def paint_housing_top(self, ctx: HousingTopCtx) -> str:
         return ""
 
-    def paint_spring_strip(self, ctx: SpringCtx) -> str:
+    def paint_housing_wall(self, ctx: PanelCtx) -> str:
+        return ""
+
+    def paint_housing_bottom(self, ctx: PanelCtx) -> str:
+        return ""
+
+    def paint_housing_tab(self, ctx: PanelCtx) -> str:
         return ""

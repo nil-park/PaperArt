@@ -1,17 +1,16 @@
-"""Registry for built-in skins, standalone JSON presets, and manifest+icon bundles."""
+"""Registry for built-in clicker skins, JSON presets, and local bundles."""
 
 from __future__ import annotations
 
-import importlib.util
 from pathlib import Path
 
 from ...presets import discover_preset_entries
-from .base import DesignSkin
-from .poc_blank import PocBlankSkin
+from .base import ClickerSkin
+from .poc_blank import PocBlankClickerSkin
 from .preset import load_bundle_variant, load_preset_json
 
-_BUILTINS: dict[str, type[DesignSkin]] = {
-    PocBlankSkin.name: PocBlankSkin,
+_BUILTINS: dict[str, type[ClickerSkin]] = {
+    PocBlankClickerSkin.name: PocBlankClickerSkin,
 }
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
@@ -27,8 +26,7 @@ def list_designs() -> list[str]:
     return sorted(_discover_entries().keys())
 
 
-def load_design(name_or_path: str) -> DesignSkin:
-    """Load a built-in skin, a preset JSON, a bundle variant '<bundle>/<variant>', or an explicit file path."""
+def load_design(name_or_path: str) -> ClickerSkin:
     entries = _discover_entries()
     if name_or_path in entries:
         kind, path, variant = entries[name_or_path]
@@ -43,19 +41,7 @@ def load_design(name_or_path: str) -> DesignSkin:
     if candidate.suffix == ".json" and candidate.exists():
         return load_preset_json(candidate)
 
-    if candidate.suffix == ".py" and candidate.exists():
-        spec = importlib.util.spec_from_file_location(f"paperart_custom_{candidate.stem}", candidate)
-        if spec is None or spec.loader is None:
-            raise ValueError(f"Cannot load design module: {candidate}")
-        mod = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(mod)
-        if hasattr(mod, "create_skin"):
-            return mod.create_skin()
-        if hasattr(mod, "SKIN"):
-            return mod.SKIN
-        raise ValueError(f"Custom design {candidate} must define create_skin() or SKIN")
-
     raise ValueError(
-        f"Unknown design '{name_or_path}'. Available: {', '.join(sorted(entries.keys()))}. "
-        "Or pass a path to a .json preset or .py skin file."
+        f"Unknown clicker design '{name_or_path}'. Available: {', '.join(sorted(entries.keys()))}. "
+        "Or pass a path to a .json preset file."
     )
