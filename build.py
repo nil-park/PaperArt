@@ -47,11 +47,21 @@ from paperart.poly_cat.spec import load_spec as load_poly_cat_spec
 from paperart.poly_cat.validate import validate_layout as validate_poly_cat_layout
 from paperart.presets import validate_safe_name
 from paperart.printer import default_printer_name
+from paperart.squishy.designs import list_designs as list_squishy_designs
+from paperart.squishy.designs import load_design as load_squishy_design
+from paperart.squishy.designs.base import SquishySkin
+from paperart.squishy.layout import SquishySheetBundle
+from paperart.squishy.layout import build_sheets as build_squishy_sheets
+from paperart.squishy.spec import SquishySpec
+from paperart.squishy.spec import load_spec as load_squishy_spec
+from paperart.squishy.validate import validate_layout as validate_squishy_layout
+from paperart.squishy.validate import validate_spec as validate_squishy_spec
 
 DEFAULT_CLICKER_SPEC_PATH = ROOT / "specs" / "clicker" / "standard.json"
 DEFAULT_KALEIDOCYCLE_SPEC_PATH = ROOT / "specs" / "kaleidocycle" / "standard.json"
 DEFAULT_PIANO_SPEC_PATH = ROOT / "specs" / "piano" / "standard.json"
 DEFAULT_POLY_CAT_SPEC_PATH = ROOT / "specs" / "poly_cat" / "standard.json"
+DEFAULT_SQUISHY_SPEC_PATH = ROOT / "specs" / "squishy" / "standard.json"
 
 
 def _add_common_output_args(parser: argparse.ArgumentParser, default_out: str) -> None:
@@ -126,6 +136,14 @@ def parse_args() -> argparse.Namespace:
         help="Export standalone zero-CDN 3D interactive preview HTML alongside sheets.",
     )
     _add_common_output_args(cat_ap, "dist/poly_cat/<slug>")
+
+    sq_ap = subparsers.add_parser("squishy", help="Build A4 1-sheet two-half round 3D paper squishy templates.")
+    sq_ap.add_argument(
+        "--spec",
+        default=None,
+        help="Path to JSON dimension spec (defaults to specs/squishy/standard.json).",
+    )
+    _add_common_output_args(sq_ap, "dist/squishy/<slug>")
     return ap.parse_args()
 
 
@@ -483,6 +501,83 @@ def _run_poly_cat(args: argparse.Namespace) -> int:
     return 0
 
 
+def _run_squishy(args: argparse.Namespace) -> int:
+    if args.list:
+        for name in list_squishy_designs():
+            print(name)
+        return 0
+
+    targets = list(args.targets)
+    if args.design:
+        targets.append(args.design)
+    if not targets:
+        targets = ["poc_blank"]
+    if args.out and len(targets) > 1:
+        print("[ERROR] --out cannot be combined with multiple targets.", file=sys.stderr)
+        return 1
+
+    prepared: list[tuple[SquishySpec, SquishySkin, str, str, SquishySheetBundle]] = []
+    seen_slugs: dict[str, str] = {}
+    spec_path = Path(args.spec) if args.spec is not None else DEFAULT_SQUISHY_SPEC_PATH
+    spec = load_squishy_spec(spec_path)
+    spec_report = validate_squishy_spec(spec)
+    if not spec_report.ok:
+        for e in spec_report.errors:
+            print(f"[ERROR] ({spec.name}) {e}", file=sys.stderr)
+        return 1
+    for target in targets:
+        skin = load_squishy_design(target)
+        slug = validate_safe_name(getattr(skin, "output_slug", skin.name), "output directory name")
+        if slug in seen_slugs:
+            print(
+                f"[ERROR] Output slug collision '{slug}' between '{seen_slugs[slug]}' and '{target}'.", file=sys.stderr
+            )
+            return 1
+        seen_slugs[slug] = target
+        sheets = build_squishy_sheets(spec, skin)
+        report = validate_squishy_layout(sheets)
+        for w in report.warnings:
+            print(f"[WARN] ({target}) {w}")
+        if not report.ok:
+            for e in report.errors:
+                print(f"[ERROR] ({target}) {e}", file=sys.stderr)
+            return 1
+        prepared.append((spec, skin, target, slug, sheets))
+
+    dist_root = (ROOT / "dist" / "squishy").resolve()
+    for spec, skin, target, slug, sheets in prepared:
+        out_dir = _resolve_out_dir(dist_root, slug, args.out, "dist/squishy/")
+        result = write_and_export_sheets(
+            spec.page,
+            f"{skin.title} (A4 1:1)",
+            slug,
+            f"PaperArt squishy {slug} ({spec.name})",
+            sheets.pages_svg,
+            out_dir,
+            pdf=args.pdf,
+            png=args.png,
+            dpi=args.dpi,
+            do_print=args.do_print,
+            print_dry_run=args.print_dry_run,
+            printer=args.printer,
+            print_dpi=args.print_dpi,
+            media_type=args.media_type,
+        )
+        print(f"OK: {target} -> {slug} ({spec.name}, {len(sheets.pages_svg)} page(s))")
+        print(
+            f"  Shape    : cap Ø{spec.shape.cap_diameter_mm:g} mm, flat Ø{spec.shape.flat_diameter_mm:g} mm, "
+            f"half height {spec.shape.dome_height_mm:g} mm, {spec.shape.petal_count} petals"
+        )
+        print(f"  SVG/HTML : {result.out_dir}")
+        if result.pdf_path is not None:
+            print(f"  PDF      : {result.pdf_path}")
+        if result.png_paths:
+            print(f"  PNG      : {', '.join(str(p) for p in result.png_paths)}")
+        if result.print_output is not None:
+            print(f"  PRINT    : {result.print_output}")
+    return 0
+
+
 def main() -> int:
     args = parse_args()
     if args.craft == "clicker":
@@ -493,6 +588,8 @@ def main() -> int:
         return _run_piano(args)
     if args.craft == "poly_cat":
         return _run_poly_cat(args)
+    if args.craft == "squishy":
+        return _run_squishy(args)
     raise ValueError(f"Unsupported craft: {args.craft}")
 
 

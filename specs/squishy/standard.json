@@ -1,0 +1,27 @@
+{
+  "name": "squishy_standard",
+  "description": "Two-half round 3D paper squishy (A4 landscape 1-page, 2x 8-petal rounded domes + 2x 71mm circular caps, tape-seam assembly)",
+  "page": {
+    "width_mm": 297.0,
+    "height_mm": 210.0,
+    "safe_margin_mm": 8.0
+  },
+  "paper": {
+    "gsm": 100,
+    "thickness_mm": 0.12
+  },
+  "shape": {
+    "petal_count": 8,
+    "cap_diameter_mm": 71.0,
+    "flat_diameter_mm": 50.0,
+    "skirt_mm": 7.5,
+    "rim_guide_mm": 4.9
+  },
+  "print": {
+    "bleed_mm": 1.5,
+    "ruler_mm": 50.0,
+    "cut_stroke_mm": 0.35,
+    "fold_stroke_mm": 0.25,
+    "guide_stroke_mm": 0.16
+  }
+}

@@ -1,0 +1,38 @@
+{
+  "name": "example_classic",
+  "title": "Toasted Biscuit Squishy",
+  "style": {
+    "cut_color": "#3d2214",
+    "fold_color": "#6e4730",
+    "guide_color": "#997760",
+    "hatch_color": "#c8b8ab",
+    "text_color": "#2f221b",
+    "muted_text_color": "#5f4c42",
+    "show_guides_on_art": false,
+    "bleed_mm": 1.5
+  },
+  "shell": {
+    "type": "icon",
+    "bg_color": "#8a3a18",
+    "path": "icons/speckles.svg",
+    "tokens": {
+      "inner": "#c96e3b",
+      "outer": "#7d3113",
+      "dot": "#4c1b09"
+    },
+    "scale": 1.0,
+    "fit": "cover"
+  },
+  "cap": {
+    "rim": {
+      "color": "#8a3a18",
+      "width_mm": 4.9
+    },
+    "center": {
+      "type": "radial",
+      "inner_color": "#ffe885",
+      "outer_color": "#ebb02d",
+      "inner_stop": 0.25
+    }
+  }
+}
