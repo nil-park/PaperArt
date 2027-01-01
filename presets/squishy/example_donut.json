@@ -1,0 +1,37 @@
+{
+  "name": "example_donut",
+  "title": "Strawberry Glazed Donut Squishy",
+  "hole_diameter_mm": 28.0,
+  "style": {
+    "cut_color": "#5c3340",
+    "fold_color": "#8f5e6e",
+    "guide_color": "#b88f9c",
+    "hatch_color": "#d8c4ca",
+    "text_color": "#452630",
+    "muted_text_color": "#75525e",
+    "show_guides_on_art": false,
+    "bleed_mm": 1.5
+  },
+  "top": {
+    "type": "radial",
+    "inner_color": "#ffc6d9",
+    "outer_color": "#f28cb1",
+    "inner_stop": 0.45
+  },
+  "bottom": {
+    "type": "radial",
+    "inner_color": "#ffe8a3",
+    "outer_color": "#f0c26b",
+    "inner_stop": 0.35
+  },
+  "side": {
+    "type": "shaded",
+    "top_color": "#f7a8c4",
+    "bottom_color": "#e8b468",
+    "bands": 24
+  },
+  "side_inner": {
+    "type": "solid",
+    "color": "#f0c26b"
+  }
+}

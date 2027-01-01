@@ -47,6 +47,12 @@ from paperart.poly_cat.spec import load_spec as load_poly_cat_spec
 from paperart.poly_cat.validate import validate_layout as validate_poly_cat_layout
 from paperart.presets import validate_safe_name
 from paperart.printer import default_printer_name
+from paperart.squishy.cylinder import (
+    CylinderSheetBundle,
+    build_cylinder_sheets,
+    validate_cylinder_layout,
+    validate_cylinder_spec,
+)
 from paperart.squishy.designs import list_designs as list_squishy_designs
 from paperart.squishy.designs import load_design as load_squishy_design
 from paperart.squishy.designs.base import SquishySkin
@@ -61,7 +67,7 @@ DEFAULT_CLICKER_SPEC_PATH = ROOT / "specs" / "clicker" / "standard.json"
 DEFAULT_KALEIDOCYCLE_SPEC_PATH = ROOT / "specs" / "kaleidocycle" / "standard.json"
 DEFAULT_PIANO_SPEC_PATH = ROOT / "specs" / "piano" / "standard.json"
 DEFAULT_POLY_CAT_SPEC_PATH = ROOT / "specs" / "poly_cat" / "standard.json"
-DEFAULT_SQUISHY_SPEC_PATH = ROOT / "specs" / "squishy" / "standard.json"
+DEFAULT_SQUISHY_SPEC_PATH = ROOT / "specs" / "squishy" / "dome.json"
 
 
 def _add_common_output_args(parser: argparse.ArgumentParser, default_out: str) -> None:
@@ -137,11 +143,13 @@ def parse_args() -> argparse.Namespace:
     )
     _add_common_output_args(cat_ap, "dist/poly_cat/<slug>")
 
-    sq_ap = subparsers.add_parser("squishy", help="Build A4 1-sheet two-half round 3D paper squishy templates.")
+    sq_ap = subparsers.add_parser(
+        "squishy", help="Build A4 1-sheet dome or cylinder/donut 3D paper squishy templates."
+    )
     sq_ap.add_argument(
         "--spec",
         default=None,
-        help="Path to JSON dimension spec (defaults to specs/squishy/standard.json).",
+        help="Path to JSON dimension spec (defaults to specs/squishy/dome.json; use cylinder.json for thick discs/donuts).",
     )
     _add_common_output_args(sq_ap, "dist/squishy/<slug>")
     return ap.parse_args()
@@ -516,15 +524,16 @@ def _run_squishy(args: argparse.Namespace) -> int:
         print("[ERROR] --out cannot be combined with multiple targets.", file=sys.stderr)
         return 1
 
-    prepared: list[tuple[SquishySpec, SquishySkin, str, str, SquishySheetBundle]] = []
+    prepared: list[tuple[SquishySpec, SquishySkin, str, str, SquishySheetBundle | CylinderSheetBundle]] = []
     seen_slugs: dict[str, str] = {}
     spec_path = Path(args.spec) if args.spec is not None else DEFAULT_SQUISHY_SPEC_PATH
     spec = load_squishy_spec(spec_path)
-    spec_report = validate_squishy_spec(spec)
-    if not spec_report.ok:
-        for e in spec_report.errors:
-            print(f"[ERROR] ({spec.name}) {e}", file=sys.stderr)
-        return 1
+    if spec.mode == "dome":
+        spec_report = validate_squishy_spec(spec)
+        if not spec_report.ok:
+            for e in spec_report.errors:
+                print(f"[ERROR] ({spec.name}) {e}", file=sys.stderr)
+            return 1
     for target in targets:
         skin = load_squishy_design(target)
         slug = validate_safe_name(getattr(skin, "output_slug", skin.name), "output directory name")
@@ -534,8 +543,26 @@ def _run_squishy(args: argparse.Namespace) -> int:
             )
             return 1
         seen_slugs[slug] = target
-        sheets = build_squishy_sheets(spec, skin)
-        report = validate_squishy_layout(sheets)
+        sheets: SquishySheetBundle | CylinderSheetBundle
+        if spec.mode == "cylinder":
+            cyl_spec_report = validate_cylinder_spec(spec, hole_diameter_override=skin.hole_diameter_override())
+            if not cyl_spec_report.ok:
+                for e in cyl_spec_report.errors:
+                    print(f"[ERROR] ({target}) {e}", file=sys.stderr)
+                return 1
+            sheets = build_cylinder_sheets(spec, skin)
+            report = validate_cylinder_layout(sheets)
+        else:
+            hole_override = skin.hole_diameter_override()
+            if (hole_override is not None and hole_override > 0.0) or skin.extra_cutout() is not None:
+                print(
+                    f"[ERROR] ({target}) Preset requires cylinder mode (hole_diameter_mm or extras); "
+                    "pass --spec specs/squishy/cylinder.json.",
+                    file=sys.stderr,
+                )
+                return 1
+            sheets = build_squishy_sheets(spec, skin)
+            report = validate_squishy_layout(sheets)
         for w in report.warnings:
             print(f"[WARN] ({target}) {w}")
         if not report.ok:
@@ -564,10 +591,17 @@ def _run_squishy(args: argparse.Namespace) -> int:
             media_type=args.media_type,
         )
         print(f"OK: {target} -> {slug} ({spec.name}, {len(sheets.pages_svg)} page(s))")
-        print(
-            f"  Shape    : cap Ø{spec.shape.cap_diameter_mm:g} mm, flat Ø{spec.shape.flat_diameter_mm:g} mm, "
-            f"half height {spec.shape.dome_height_mm:g} mm, {spec.shape.petal_count} petals"
-        )
+        if isinstance(sheets, CylinderSheetBundle) and spec.cylinder is not None:
+            hole_info = f", hole Ø{sheets.hole_diameter_mm:g} mm" if sheets.hole_diameter_mm > 0.0 else ""
+            print(
+                f"  Shape    : Ø{spec.cylinder.diameter_mm:g} x {spec.cylinder.height_mm:g} mm"
+                f"{hole_info}, outer bands {sum(1 for b in sheets.bands if b.ctx.role == 'outer')}"
+            )
+        else:
+            print(
+                f"  Shape    : cap Ø{spec.shape.cap_diameter_mm:g} mm, flat Ø{spec.shape.flat_diameter_mm:g} mm, "
+                f"half height {spec.shape.dome_height_mm:g} mm, {spec.shape.petal_count} petals"
+            )
         print(f"  SVG/HTML : {result.out_dir}")
         if result.pdf_path is not None:
             print(f"  PDF      : {result.pdf_path}")

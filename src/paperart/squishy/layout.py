@@ -35,22 +35,35 @@ class SquishySheetBundle:
     bleed_mm: float
 
 
-def _build_css(
-    spec: SquishySpec, cut_color: str, fold_color: str, guide_color: str, text_color: str, muted: str
+def build_squishy_css(
+    spec: SquishySpec,
+    cut_color: str,
+    fold_color: str,
+    guide_color: str,
+    text_color: str,
+    muted: str,
+    *,
+    title_size: float = 4.3,
+    small_size: float = 2.4,
+    include_petal_num: bool = True,
 ) -> str:
     pr = spec.print
+    petal_rule = (
+        f"\n      .petal-num {{ font-family: Malgun Gothic, sans-serif; font-size: 2.5px; fill: {muted}; text-anchor: middle; dominant-baseline: central; }}"
+        if include_petal_num
+        else ""
+    )
     return f"""
       .cut-halo {{ fill: none; stroke: #ffffff; stroke-width: {fmt(pr.cut_stroke_mm + 0.5)}; stroke-linejoin: round; stroke-linecap: round; }}
       .cut {{ fill: none; stroke: {cut_color}; stroke-width: {fmt(pr.cut_stroke_mm)}; stroke-linejoin: round; stroke-linecap: round; }}
       .fold-halo {{ fill: none; stroke: rgba(255,255,255,0.7); stroke-width: {fmt(pr.fold_stroke_mm + 0.35)}; stroke-dasharray: 2.4 1.6; stroke-linecap: round; }}
       .fold {{ fill: none; stroke: {fold_color}; stroke-width: {fmt(pr.fold_stroke_mm)}; stroke-dasharray: 2.4 1.6; stroke-linecap: round; }}
       .guide {{ fill: none; stroke: {guide_color}; stroke-width: {fmt(pr.guide_stroke_mm)}; stroke-dasharray: 1.4 1.2; }}
-      .title {{ font-family: Malgun Gothic, sans-serif; font-size: 4.3px; font-weight: 700; fill: {text_color}; }}
-      .small {{ font-family: Malgun Gothic, sans-serif; font-size: 2.4px; fill: {muted}; }}
+      .title {{ font-family: Malgun Gothic, sans-serif; font-size: {fmt(title_size)}px; font-weight: 700; fill: {text_color}; }}
+      .small {{ font-family: Malgun Gothic, sans-serif; font-size: {fmt(small_size)}px; fill: {muted}; }}
       .tiny {{ font-family: Malgun Gothic, sans-serif; font-size: 2.0px; fill: {muted}; }}
       .dim {{ font-family: Malgun Gothic, sans-serif; font-size: 2.2px; fill: {text_color}; text-anchor: middle; }}
-      .part-label {{ font-family: Malgun Gothic, sans-serif; font-size: 2.8px; font-weight: 700; fill: {text_color}; text-anchor: middle; dominant-baseline: central; }}
-      .petal-num {{ font-family: Malgun Gothic, sans-serif; font-size: 2.5px; fill: {muted}; text-anchor: middle; dominant-baseline: central; }}
+      .part-label {{ font-family: Malgun Gothic, sans-serif; font-size: 2.8px; font-weight: 700; fill: {text_color}; text-anchor: middle; dominant-baseline: central; }}{petal_rule}
     """
 
 
@@ -176,7 +189,7 @@ def build_sheets(spec: SquishySpec, skin: SquishySkin) -> SquishySheetBundle:
         ("ruler_v", (vr_x - 4.0, vr_y - 5.0, vr_x + 9.5, vr_y + ruler_len + 2.0)),
     )
 
-    css = _build_css(
+    css = build_squishy_css(
         spec,
         style.cut_color,
         style.fold_color,

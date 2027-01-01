@@ -8,7 +8,7 @@
 - 6사면체 칼레이도사이클(변 `42mm`, 열 너비 `44.1mm`, 비율 `1.05`, 대각선 산접기 8개·세로 양방향 경첩 6개·분리형 튜브 탭 6개·끝 연결 탭 2개, A4 1장, 권장 100~150g/m²)을 지원하고, 전 회전각 중앙 간섭·이음매 역투영(`w/d` 보정)·접힌 탭 포함·자기 교차를 자동으로 검증한다. `--preview` 옵션으로 외부 CDN 없이 돌려 볼 수 있는 대화형 3D 미리보기 HTML을 함께 만든다.
 - 1옥타브 종이 미니 피아노(`22mm` 피치, 흰 건반 7개·검은 건반 5개·용골 리브 3개·트레이·앞쪽 레일·상단 헤더·단일 지그재그 스프링, A4 3장)의 힌지 유격과 회전 간섭을 자동으로 검증하고 조판한다.
 - 둥근 26면 고양이(`82.8×64.7×60.2mm` 가로 타원·얼굴 들림·이마→턱 테이퍼, 연결 다리 2+2개가 달린 좌우 뚜껑 2조각, 양옆 탭 없는 겉 몸통 띠 1개, 닫힌 4면체 귀 2개, 몸통 볼 옆면 앞발 그림, 곡선 말림 꼬리 1개, A4 1장, 권장 80~120g/m²)를 지원하고, 평면성·볼록성·3D와 2D 변 길이 일치·자기 교차·절단선과 접힘선 무겹침·접힌 탭 내부 포함·앞발 그림 여백을 자동으로 검증한다. `--preview` 옵션으로 외부 CDN 없는 대화형 3D 미리보기 HTML을 함께 만든다.
-- 입체 원형 스퀴시(지름 `71mm`, 평면부 `50mm`, 반쪽 높이 `18mm`, 8조각 돔 2개·뚜껑 2개, 테이프 봉합, A4 1장, 권장 100g/m²)를 지원하고, 조각 외곽 둘레와 뚜껑 원주 일치·인접 이음매 길이 일치·자기 교차·부품 무겹침·A4 여백을 자동으로 검증한다.
+- 입체 원형 스퀴시(기본 돔형 `specs/squishy/dome.json`: 지름 `71mm`·평면부 `50mm`·반쪽 높이 `18mm`·8조각 돔 2개·뚜껑 2개, 원기둥·도넛형 `specs/squishy/cylinder.json`: 지름 `100mm`·두께 `25mm`·2분할 옆면 띠·선택 구멍 `Ø28mm`, 테이프 봉합, A4 1장, 권장 100g/m²)를 지원하고, 외곽 둘레와 원주 일치·인접 이음매 길이 일치·자기 교차·부품 무겹침·A4 여백을 자동으로 검증한다.
 - 자기 교차, 탭 겹침, 구멍 유격, 부품 무겹침, A4 여백을 자동으로 검증한다.
 - Edge headless 기반 PDF·PNG 변환과 `Samsung SL-C510W` 1:1 직인쇄(A4 세로 고정, 소프트웨어 90° 회전, 하드 마진 보정)를 지원한다.
 
@@ -47,6 +47,8 @@ python build.py poly_cat example_classic --print-dry-run
 python build.py squishy --list
 python build.py squishy poc_blank --pdf --png
 python build.py squishy example_classic --pdf --png
+python build.py squishy --spec specs/squishy/cylinder.json poc_blank --pdf --png
+python build.py squishy --spec specs/squishy/cylinder.json example_donut --pdf --png
 python build.py squishy example_classic --print-dry-run
 ```
 
@@ -96,7 +98,9 @@ make test     # 수정 없이 ruff check + ruff format --check + pyright + pytes
 - 기존 `presets/clicker/example_classic.json`처럼 단일 `.json` 프리셋도 계속 지원한다.
 - 칼레이도사이클, 피아노, 둥근 26면 고양이, 입체 원형 스퀴시 프리셋 및 로컬 번들은 각각 `presets/kaleidocycle/`·`presets/local/kaleidocycle/`, `presets/piano/`·`presets/local/piano/`, `presets/poly_cat/`·`presets/local/poly_cat/`, `presets/squishy/`·`presets/local/squishy/` 아래에 같은 형식으로 배치한다.
   - 단, 칼레이도사이클은 `bands` 배열(정확히 4개 항목)을 쓰고, 항목마다 `label`, `bg_color`, `path`(`.svg`는 `tokens` 치환 지원), `scale`, `offset_x_mm`, `offset_y_mm`, `rotate_deg`, `fit`(`cover`·`contain`·`stretch`)을 지정한다.
-  - 입체 원형 스퀴시는 공용 `shell`·`cap`과 반쪽별 `shell_top`·`shell_bottom`·`cap_top`·`cap_bottom`을 지정하며, `solid`·`radial`·`image`·`icon` 채우기와 뚜껑 테두리(`rim`)를 지원한다.
+  - 입체 원형 스퀴시는 돔형 공용 `shell`·`cap`(`shell_top`·`shell_bottom`·`cap_top`·`cap_bottom`)과 원기둥·도넛형 `top`·`bottom`·`side`·`side_inner`·`hole_diameter_mm`·선택 `extras`(원기둥 모드 전용, 2분할 기준 오른쪽 아래 배치, 절단선은 별도 포함 필요)를 지원하며, `solid`·`radial`·`shaded`·`image`·`icon` 채우기와 뚜껑 테두리(`rim`)를 쓸 수 있다.
+  - 원기둥·도넛형은 A4 기본 블리드(`1.5mm`) 기준 지름 약 `103.7mm`까지 배치되고, 지름 `100mm`일 때 구멍은 약 `35mm`까지 들어간다. 2분할 옆면 띠에 `image`·`icon`을 넣으면 `contain` 기본값 기준 그림 중앙이 두 띠의 이음매 위치에 걸쳐 반씩 나뉜다.
+  - 프리셋에 `hole_diameter_mm: 0`을 명시하면 선택 구멍 가이드와 안쪽 띠가 생략된다.
 
 ## 인쇄 주의사항
 

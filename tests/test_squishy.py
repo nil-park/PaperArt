@@ -1,4 +1,4 @@
-"""Tests for round two-half 3D paper squishy geometry, validation, and skin presets."""
+"""Tests for dome and cylindrical/donut 3D paper squishy geometry, validation, and skin presets."""
 
 from __future__ import annotations
 
@@ -11,23 +11,28 @@ from pathlib import Path
 
 import pytest
 
+from paperart.squishy.cylinder import build_cylinder_sheets, validate_cylinder_layout, validate_cylinder_spec
 from paperart.squishy.designs import list_designs, load_design
 from paperart.squishy.designs.preset import SquishyPresetSkin, load_bundle_variant, load_preset_json
 from paperart.squishy.geometry import build_shell_geometry, polyline_length, total_petal_rim_length_mm
 from paperart.squishy.layout import build_sheets
-from paperart.squishy.spec import load_spec
+from paperart.squishy.spec import SquishyCylinderSpec, load_spec
 from paperart.squishy.validate import validate_layout, validate_spec
+from paperart.svg import fmt
 
 ROOT = Path(__file__).resolve().parents[1]
-STANDARD_SPEC = ROOT / "specs" / "squishy" / "standard.json"
+DOME_SPEC = ROOT / "specs" / "squishy" / "dome.json"
+CYLINDER_SPEC = ROOT / "specs" / "squishy" / "cylinder.json"
 
 
-def test_standard_spec_and_builtin_designs_validate() -> None:
-    spec = load_spec(STANDARD_SPEC)
+def test_dome_spec_and_builtin_designs_validate() -> None:
+    spec = load_spec(DOME_SPEC)
+    assert spec.mode == "dome"
     assert validate_spec(spec).ok
     designs = list_designs()
     assert "poc_blank" in designs
     assert "example_classic" in designs
+    assert "example_donut" in designs
 
     for target in ("poc_blank", "example_classic"):
         skin = load_design(target)
@@ -38,8 +43,180 @@ def test_standard_spec_and_builtin_designs_validate() -> None:
         assert "<svg" in bundle.pages_svg[0]
 
 
+def test_cylinder_and_donut_designs_validate() -> None:
+    spec = load_spec(CYLINDER_SPEC)
+    assert spec.mode == "cylinder"
+    assert spec.cylinder is not None
+    assert validate_cylinder_spec(spec).ok
+
+    poc = load_design("poc_blank")
+    poc_bundle = build_cylinder_sheets(spec, poc)
+    poc_report = validate_cylinder_layout(poc_bundle)
+    assert poc_report.ok, f"cylinder poc_blank failed: {poc_report.errors}"
+    assert len([b for b in poc_bundle.bands if b.ctx.role == "outer"]) == 2
+    assert len([b for b in poc_bundle.bands if b.ctx.role == "inner" and b.is_optional]) == 1
+    assert 'class="guide"' in poc_bundle.pages_svg[0]
+
+    donut = load_design("example_donut")
+    assert validate_cylinder_spec(spec, hole_diameter_override=donut.hole_diameter_override()).ok
+    donut_bundle = build_cylinder_sheets(spec, donut)
+    donut_report = validate_cylinder_layout(donut_bundle)
+    assert donut_report.ok, f"example_donut failed: {donut_report.errors}"
+    assert math.isclose(donut_bundle.hole_diameter_mm, 28.0)
+    inner_bands = [b for b in donut_bundle.bands if b.ctx.role == "inner" and not b.is_optional]
+    assert len(inner_bands) == 1
+    assert math.isclose(inner_bands[0].ctx.width_mm, math.pi * 28.0, abs_tol=1e-4)
+    svg = donut_bundle.pages_svg[0]
+    assert 'class="guide"' not in svg
+    assert 'class="part-label"' not in svg
+    assert 'id="art-side_outer_1"' in svg
+    assert 'id="art-side_inner"' in svg
+    assert 'fill="#f0c26b"' in svg
+
+    # Assembly instructions must cut/join the inner ring before closing the outer seam with an opening left.
+    assert "2. 도넛형은 앞·뒷판 구멍을 잘라 내고 안쪽 띠로 먼저 잇습니다." in svg
+    assert "3~4cm 입구를 남깁니다." in svg
+
+    # Dome presets remain usable directly on the cylinder spec via shell/cap fallback.
+    classic = load_design("example_classic")
+    classic_bundle = build_cylinder_sheets(spec, classic)
+    assert validate_cylinder_layout(classic_bundle).ok
+
+
+@pytest.mark.parametrize(
+    ("diameter_mm", "height_mm", "hole_mm"), [(70.0, 22.0, 20.0), (60.0, 25.0, 20.0), (80.0, 15.0, 20.0)]
+)
+def test_single_band_donut_fits_with_top_right_vertical_ruler(
+    diameter_mm: float, height_mm: float, hole_mm: float
+) -> None:
+    spec = load_spec(CYLINDER_SPEC)
+    single = replace(
+        spec,
+        cylinder=SquishyCylinderSpec(
+            diameter_mm=diameter_mm, height_mm=height_mm, hole_diameter_mm=hole_mm, optional_hole_diameter_mm=0.0
+        ),
+    )
+    bundle = build_cylinder_sheets(single, load_design("example_classic"))
+    report = validate_cylinder_layout(bundle)
+    assert report.ok, f"{diameter_mm}x{height_mm} hole {hole_mm} failed: {report.errors}"
+    outer_bands = [b for b in bundle.bands if b.ctx.role == "outer"]
+    inner_bands = [b for b in bundle.bands if b.ctx.role == "inner"]
+    assert len(outer_bands) == 1
+    assert len(inner_bands) == 1
+    assert math.isclose(outer_bands[0].ctx.width_mm, math.pi * diameter_mm, abs_tol=1e-4)
+    assert math.isclose(inner_bands[0].ctx.width_mm, math.pi * hole_mm, abs_tol=1e-4)
+
+
+def test_cylinder_layout_rejects_overflow_and_invalid_dimensions() -> None:
+    spec = load_spec(CYLINDER_SPEC)
+    skin = load_design("poc_blank")
+
+    too_big_hole = replace(
+        spec,
+        cylinder=SquishyCylinderSpec(diameter_mm=100.0, height_mm=25.0, hole_diameter_mm=36.0),
+    )
+    hole_report = validate_cylinder_layout(build_cylinder_sheets(too_big_hole, skin))
+    assert not hole_report.ok
+    assert any("side_inner" in err for err in hole_report.errors)
+
+    too_wide = replace(
+        spec,
+        cylinder=SquishyCylinderSpec(diameter_mm=110.0, height_mm=25.0, hole_diameter_mm=0.0),
+    )
+    wide_report = validate_cylinder_layout(build_cylinder_sheets(too_wide, skin))
+    assert not wide_report.ok
+
+    nan_cyl = replace(
+        spec,
+        cylinder=SquishyCylinderSpec(diameter_mm=math.nan, height_mm=25.0, hole_diameter_mm=0.0),
+    )
+    assert not validate_cylinder_spec(nan_cyl).ok
+    assert not validate_cylinder_spec(spec, hole_diameter_override=math.nan).ok
+    assert not validate_cylinder_spec(spec, hole_diameter_override=math.inf).ok
+
+
+def test_explicit_zero_hole_suppresses_optional_guide() -> None:
+    spec = load_spec(CYLINDER_SPEC)
+    skin = SquishyPresetSkin(
+        {
+            "name": "solid_explicit",
+            "style": {"show_guides_on_art": True},
+            "top": {"type": "solid", "color": "#ffffff"},
+            "bottom": {"type": "solid", "color": "#ffffff"},
+            "side": {"type": "solid", "color": "#cccccc"},
+            "hole_diameter_mm": 0.0,
+        }
+    )
+    bundle = build_cylinder_sheets(spec, skin)
+    assert validate_cylinder_layout(bundle).ok
+    assert not any(b.ctx.role == "inner" for b in bundle.bands)
+    assert 'class="guide"' not in bundle.pages_svg[0]
+
+
+def test_band_image_applies_transforms_continuously(tmp_path: Path) -> None:
+    icon = tmp_path / "stripe.svg"
+    icon.write_text(
+        '<svg xmlns="http://www.w3.org/2000/svg"><rect width="20" height="10" fill="#112233"/></svg>', encoding="utf-8"
+    )
+    skin = SquishyPresetSkin(
+        {
+            "name": "band_tf",
+            "top": {"type": "solid", "color": "#ffffff"},
+            "bottom": {"type": "solid", "color": "#ffffff"},
+            "side": {
+                "type": "image",
+                "path": "stripe.svg",
+                "scale": 0.5,
+                "offset_x_mm": 40.0,
+                "offset_y_mm": -2.0,
+                "rotate_deg": 15.0,
+            },
+        },
+        source_dir=tmp_path,
+    )
+    spec = load_spec(CYLINDER_SPEC)
+    bundle = build_cylinder_sheets(spec, skin)
+    assert validate_cylinder_layout(bundle).ok
+    svg = bundle.pages_svg[0]
+    outer_w = math.pi * 100.0 / 2.0
+    full_cx = math.pi * 100.0 / 2.0 + 40.0
+    second_cx = full_cx - outer_w
+    assert f"translate({fmt(full_cx)} {fmt(10.5)}) rotate({fmt(15.0)})" in svg
+    assert f"translate({fmt(second_cx)} {fmt(10.5)}) rotate({fmt(15.0)})" in svg
+
+
+def test_load_spec_rejects_invalid_mode(tmp_path: Path) -> None:
+    bad_spec = tmp_path / "bad_mode.json"
+    raw = json.loads(DOME_SPEC.read_text(encoding="utf-8"))
+    raw["shape"]["mode"] = "pyramid"
+    bad_spec.write_text(json.dumps(raw), encoding="utf-8")
+    with pytest.raises(ValueError, match=r"Unsupported squishy shape\.mode"):
+        load_spec(bad_spec)
+
+    raw["shape"]["mode"] = 123
+    bad_spec.write_text(json.dumps(raw), encoding="utf-8")
+    with pytest.raises(ValueError, match=r"Unsupported squishy shape\.mode"):
+        load_spec(bad_spec)
+
+
+def test_small_cylinder_uses_single_outer_band() -> None:
+    spec = load_spec(CYLINDER_SPEC)
+    assert spec.cylinder is not None
+    small = replace(
+        spec,
+        cylinder=SquishyCylinderSpec(
+            diameter_mm=70.0, height_mm=22.0, hole_diameter_mm=0.0, optional_hole_diameter_mm=0.0
+        ),
+    )
+    bundle = build_cylinder_sheets(small, load_design("example_classic"))
+    assert validate_cylinder_layout(bundle).ok
+    outer_bands = [b for b in bundle.bands if b.ctx.role == "outer"]
+    assert len(outer_bands) == 1
+    assert math.isclose(outer_bands[0].ctx.width_mm, math.pi * 70.0, abs_tol=1e-4)
+
+
 def test_petal_rim_closes_onto_cap_circumference() -> None:
-    spec = load_spec(STANDARD_SPEC)
+    spec = load_spec(DOME_SPEC)
     shell = build_shell_geometry(spec.shape, (100.0, 100.0), bleed_mm=spec.print.bleed_mm)
     rim_total = total_petal_rim_length_mm(shell)
     assert math.isclose(rim_total, spec.shape.cap_circumference_mm, abs_tol=0.1)
@@ -54,7 +231,7 @@ def test_petal_rim_closes_onto_cap_circumference() -> None:
 
 
 def test_example_classic_renders_radial_and_rim_clip() -> None:
-    spec = load_spec(STANDARD_SPEC)
+    spec = load_spec(DOME_SPEC)
     skin = load_design("example_classic")
     svg = build_sheets(spec, skin).pages_svg[0]
     assert 'id="sq-grad-cap_top"' in svg
@@ -68,19 +245,26 @@ def test_example_classic_renders_radial_and_rim_clip() -> None:
 
 
 def test_invalid_spec_is_rejected() -> None:
-    spec = load_spec(STANDARD_SPEC)
+    spec = load_spec(DOME_SPEC)
     bad_flat = replace(spec, shape=replace(spec.shape, flat_diameter_mm=spec.shape.cap_diameter_mm))
     assert not validate_spec(bad_flat).ok
     bad_petals = replace(spec, shape=replace(spec.shape, petal_count=3))
     assert not validate_spec(bad_petals).ok
     bad_rim = replace(spec, shape=replace(spec.shape, rim_guide_mm=spec.shape.cap_radius_mm))
     assert not validate_spec(bad_rim).ok
+    nan_dome = replace(spec, shape=replace(spec.shape, cap_diameter_mm=math.nan))
+    assert not validate_spec(nan_dome).ok
+
+    cyl_spec = load_spec(CYLINDER_SPEC)
+    assert not validate_cylinder_spec(cyl_spec, hole_diameter_override=95.0).ok
+    assert not validate_cylinder_spec(cyl_spec, hole_diameter_override=-1.0).ok
 
 
 def test_skin_overrides_and_bundle_variant(tmp_path: Path) -> None:
     svg_icon = tmp_path / "dot.svg"
     svg_icon.write_text(
-        '<svg xmlns="http://www.w3.org/2000/svg"><circle cx="5" cy="5" r="4" fill="{{c}}"/></svg>', encoding="utf-8"
+        '<svg xmlns="http://www.w3.org/2000/svg"><circle cx="5" cy="5" r="4" fill="{{c}}"/></svg>',
+        encoding="utf-8",
     )
 
     manifest = {
@@ -109,7 +293,7 @@ def test_skin_overrides_and_bundle_variant(tmp_path: Path) -> None:
     mp = tmp_path / "manifest.json"
     mp.write_text(json.dumps(manifest), encoding="utf-8")
 
-    spec = load_spec(STANDARD_SPEC)
+    spec = load_spec(DOME_SPEC)
     skin = load_bundle_variant(mp, "layered")
     assert skin.output_slug == "bakery_layered"
     svg = build_sheets(spec, skin).pages_svg[0]
@@ -142,9 +326,54 @@ def test_preset_rejects_path_escape_and_invalid_schema(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="shared 'cap'"):
         SquishyPresetSkin({"name": "missing_cap", "shell": {"type": "solid", "color": "#ffffff"}})
 
+    with pytest.raises(ValueError, match="Conflicting keys 'top' and 'cap_top'"):
+        SquishyPresetSkin(
+            {
+                "name": "conflict",
+                "side": {"type": "solid", "color": "#ffffff"},
+                "top": {"type": "solid", "color": "#ffffff"},
+                "cap_top": {"type": "solid", "color": "#ff0000"},
+                "bottom": {"type": "solid", "color": "#ffffff"},
+            }
+        )
+
+    with pytest.raises(ValueError, match=r"top\.color"):
+        SquishyPresetSkin(
+            {
+                "name": "bad_top_color",
+                "side": {"type": "solid", "color": "#ffffff"},
+                "top": {"type": "solid", "color": "not-a-color"},
+                "bottom": {"type": "solid", "color": "#ffffff"},
+            }
+        )
+
+    with pytest.raises(ValueError, match=r"side\.color"):
+        SquishyPresetSkin(
+            {
+                "name": "bad_side_color",
+                "side": {"type": "solid", "color": "bad"},
+                "top": {"type": "solid", "color": "#ffffff"},
+                "bottom": {"type": "solid", "color": "#ffffff"},
+            }
+        )
+
+    acc = tmp_path / "ears.svg"
+    acc.write_text('<svg xmlns="http://www.w3.org/2000/svg"/>', encoding="utf-8")
+    with pytest.raises(ValueError, match=r"extras\.width_mm is required"):
+        SquishyPresetSkin(
+            {
+                "name": "bad_extras",
+                "side": {"type": "solid", "color": "#ffffff"},
+                "top": {"type": "solid", "color": "#ffffff"},
+                "bottom": {"type": "solid", "color": "#ffffff"},
+                "extras": {"path": "ears.svg", "height_mm": 10.0},
+            },
+            source_dir=tmp_path,
+        )
+
 
 def test_rim_wider_than_cap_radius_raises() -> None:
-    spec = load_spec(STANDARD_SPEC)
+    spec = load_spec(DOME_SPEC)
     skin = SquishyPresetSkin(
         {
             "name": "too_wide_rim",
@@ -159,7 +388,32 @@ def test_rim_wider_than_cap_radius_raises() -> None:
         build_sheets(spec, skin)
 
 
-def test_cli_list_and_build_poc(tmp_path: Path) -> None:
+def test_preset_extras_places_cutout_in_open_space(tmp_path: Path) -> None:
+    acc = tmp_path / "ears.svg"
+    acc.write_text('<svg xmlns="http://www.w3.org/2000/svg"><circle cx="10" cy="10" r="8"/></svg>', encoding="utf-8")
+    preset_path = tmp_path / "with_extras.json"
+    preset_path.write_text(
+        json.dumps(
+            {
+                "name": "with_extras",
+                "top": {"type": "solid", "color": "#fff8ee"},
+                "bottom": {"type": "solid", "color": "#fff8ee"},
+                "side": {"type": "solid", "color": "#f5c6d6"},
+                "extras": {"path": "ears.svg", "width_mm": 80.0, "height_mm": 36.0},
+            }
+        ),
+        encoding="utf-8",
+    )
+    spec = load_spec(CYLINDER_SPEC)
+    skin = load_preset_json(preset_path)
+    bundle = build_cylinder_sheets(spec, skin)
+    report = validate_cylinder_layout(bundle)
+    assert report.ok, f"with_extras failed: {report.errors}"
+    assert 'id="extras"' in bundle.pages_svg[0]
+    assert any(name == "extras" for name, _ in bundle.reserved)
+
+
+def test_cli_list_and_build_dome_and_cylinder(tmp_path: Path) -> None:
     list_proc = subprocess.run(
         [sys.executable, str(ROOT / "build.py"), "squishy", "--list"],
         capture_output=True,
@@ -169,14 +423,45 @@ def test_cli_list_and_build_poc(tmp_path: Path) -> None:
     )
     assert "poc_blank" in list_proc.stdout
     assert "example_classic" in list_proc.stdout
+    assert "example_donut" in list_proc.stdout
 
+    dome_out = tmp_path / "dome"
     build_proc = subprocess.run(
-        [sys.executable, str(ROOT / "build.py"), "squishy", "poc_blank", "--out", str(tmp_path)],
+        [sys.executable, str(ROOT / "build.py"), "squishy", "poc_blank", "--out", str(dome_out)],
         capture_output=True,
         text=True,
         encoding="utf-8",
         check=True,
     )
     assert "OK: poc_blank" in build_proc.stdout
-    assert (tmp_path / "page1.svg").exists()
-    assert (tmp_path / "poc_blank_a4.html").exists()
+    assert (dome_out / "page1.svg").exists()
+
+    cyl_out = tmp_path / "cyl"
+    cyl_proc = subprocess.run(
+        [
+            sys.executable,
+            str(ROOT / "build.py"),
+            "squishy",
+            "--spec",
+            str(CYLINDER_SPEC),
+            "example_donut",
+            "--out",
+            str(cyl_out),
+        ],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=True,
+    )
+    assert "hole Ø28 mm" in cyl_proc.stdout
+    assert (cyl_out / "page1.svg").exists()
+
+    wrong_mode = subprocess.run(
+        [sys.executable, str(ROOT / "build.py"), "squishy", "example_donut", "--out", str(tmp_path / "wrong")],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=False,
+    )
+    assert wrong_mode.returncode != 0
+    assert "cylinder.json" in wrong_mode.stderr

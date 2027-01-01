@@ -1,0 +1,27 @@
+{
+  "name": "squishy_cylinder",
+  "description": "Thick cylindrical/donut 3D paper squishy (A4 landscape 1-page, Ø100mm x 25mm, auto-split outer band, optional Ø28mm donut hole)",
+  "page": {
+    "width_mm": 297.0,
+    "height_mm": 210.0,
+    "safe_margin_mm": 8.0
+  },
+  "paper": {
+    "gsm": 100,
+    "thickness_mm": 0.12
+  },
+  "shape": {
+    "mode": "cylinder",
+    "diameter_mm": 100.0,
+    "height_mm": 25.0,
+    "hole_diameter_mm": 0.0,
+    "optional_hole_diameter_mm": 28.0
+  },
+  "print": {
+    "bleed_mm": 1.5,
+    "ruler_mm": 50.0,
+    "cut_stroke_mm": 0.35,
+    "fold_stroke_mm": 0.25,
+    "guide_stroke_mm": 0.16
+  }
+}

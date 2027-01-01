@@ -30,23 +30,28 @@ def validate_spec(spec: SquishySpec) -> ValidationReport:
     warnings: list[str] = []
     sh = spec.shape
 
-    if spec.paper.gsm <= 0 or spec.paper.thickness_mm <= 0.0:
-        errors.append("Paper gsm and thickness_mm must be > 0.")
+    if spec.paper.gsm <= 0 or not math.isfinite(spec.paper.thickness_mm) or spec.paper.thickness_mm <= 0.0:
+        errors.append("Paper gsm and thickness_mm must be finite and > 0.")
     if sh.petal_count < 4:
         errors.append(f"shape.petal_count ({sh.petal_count}) must be >= 4.")
-    if sh.cap_diameter_mm <= 0.0 or sh.flat_diameter_mm <= 0.0:
-        errors.append("cap_diameter_mm and flat_diameter_mm must be > 0.")
+    if (
+        not math.isfinite(sh.cap_diameter_mm)
+        or not math.isfinite(sh.flat_diameter_mm)
+        or sh.cap_diameter_mm <= 0.0
+        or sh.flat_diameter_mm <= 0.0
+    ):
+        errors.append("cap_diameter_mm and flat_diameter_mm must be finite and > 0.")
     elif sh.flat_diameter_mm >= sh.cap_diameter_mm:
         errors.append(
             f"flat_diameter_mm ({sh.flat_diameter_mm:g}) must be smaller than cap_diameter_mm ({sh.cap_diameter_mm:g})."
         )
-    if sh.skirt_mm < 0.0:
-        errors.append(f"skirt_mm ({sh.skirt_mm:g}) must be >= 0.")
-    if sh.rim_guide_mm < 0.0 or sh.rim_guide_mm >= sh.cap_radius_mm:
+    if not math.isfinite(sh.skirt_mm) or sh.skirt_mm < 0.0:
+        errors.append(f"skirt_mm ({sh.skirt_mm:g}) must be finite and >= 0.")
+    if not math.isfinite(sh.rim_guide_mm) or sh.rim_guide_mm < 0.0 or sh.rim_guide_mm >= sh.cap_radius_mm:
         errors.append(f"rim_guide_mm ({sh.rim_guide_mm:g}) must be in [0, {sh.cap_radius_mm:g}).")
-    if spec.print.bleed_mm < 0.0:
-        errors.append(f"print.bleed_mm ({spec.print.bleed_mm:g}) must be >= 0.")
-    if sh.outer_radius_mm * 2.0 > spec.page.height_mm - 2.0 * spec.page.safe_margin_mm:
+    if not math.isfinite(spec.print.bleed_mm) or spec.print.bleed_mm < 0.0:
+        errors.append(f"print.bleed_mm ({spec.print.bleed_mm:g}) must be finite and >= 0.")
+    if not errors and sh.outer_radius_mm * 2.0 > spec.page.height_mm - 2.0 * spec.page.safe_margin_mm:
         errors.append(
             f"Shell outer diameter ({sh.outer_radius_mm * 2.0:.1f} mm) exceeds usable page height "
             f"({spec.page.height_mm - 2.0 * spec.page.safe_margin_mm:.1f} mm)."
@@ -55,7 +60,7 @@ def validate_spec(spec: SquishySpec) -> ValidationReport:
     return ValidationReport(errors=errors, warnings=warnings)
 
 
-def _circle_intersects_bbox(center: Point, radius: float, box: BBox) -> bool:
+def circle_intersects_bbox(center: Point, radius: float, box: BBox) -> bool:
     cx, cy = center
     closest_x = max(box[0], min(cx, box[2]))
     closest_y = max(box[1], min(cy, box[3]))
@@ -119,7 +124,7 @@ def validate_layout(bundle: SquishySheetBundle) -> ValidationReport:
     for rname, rbox in bundle.reserved:
         check_bbox_in_page(rname, rbox, bundle.spec.page, errors)
         for pname, pcenter, pradius in parts:
-            if _circle_intersects_bbox(pcenter, pradius + 1.0, rbox):
+            if circle_intersects_bbox(pcenter, pradius + 1.0, rbox):
                 errors.append(f"Layout overlap/too close between '{pname}' and '{rname}'.")
 
     for i in range(len(bundle.reserved)):
