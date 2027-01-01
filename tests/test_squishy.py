@@ -1,9 +1,10 @@
-"""Tests for dome and cylindrical/donut 3D paper squishy geometry, validation, and skin presets."""
+"""Tests for dome, cylindrical/donut, and clamshell 3D paper squishy geometry, validation, and skin presets."""
 
 from __future__ import annotations
 
 import json
 import math
+import os
 import subprocess
 import sys
 from dataclasses import replace
@@ -11,6 +12,11 @@ from pathlib import Path
 
 import pytest
 
+from paperart.squishy.clamshell import (
+    build_clamshell_sheets,
+    validate_clamshell_layout,
+    validate_clamshell_spec,
+)
 from paperart.squishy.cylinder import build_cylinder_sheets, validate_cylinder_layout, validate_cylinder_spec
 from paperart.squishy.designs import list_designs, load_design
 from paperart.squishy.designs.preset import SquishyPresetSkin, load_bundle_variant, load_preset_json
@@ -23,6 +29,7 @@ from paperart.svg import fmt
 ROOT = Path(__file__).resolve().parents[1]
 DOME_SPEC = ROOT / "specs" / "squishy" / "dome.json"
 CYLINDER_SPEC = ROOT / "specs" / "squishy" / "cylinder.json"
+CLAMSHELL_SPEC = ROOT / "specs" / "squishy" / "clamshell.json"
 
 
 def test_dome_spec_and_builtin_designs_validate() -> None:
@@ -414,11 +421,13 @@ def test_preset_extras_places_cutout_in_open_space(tmp_path: Path) -> None:
 
 
 def test_cli_list_and_build_dome_and_cylinder(tmp_path: Path) -> None:
+    utf8_env = {**os.environ, "PYTHONIOENCODING": "utf-8"}
     list_proc = subprocess.run(
         [sys.executable, str(ROOT / "build.py"), "squishy", "--list"],
         capture_output=True,
         text=True,
         encoding="utf-8",
+        env=utf8_env,
         check=True,
     )
     assert "poc_blank" in list_proc.stdout
@@ -431,6 +440,7 @@ def test_cli_list_and_build_dome_and_cylinder(tmp_path: Path) -> None:
         capture_output=True,
         text=True,
         encoding="utf-8",
+        env=utf8_env,
         check=True,
     )
     assert "OK: poc_blank" in build_proc.stdout
@@ -451,6 +461,7 @@ def test_cli_list_and_build_dome_and_cylinder(tmp_path: Path) -> None:
         capture_output=True,
         text=True,
         encoding="utf-8",
+        env=utf8_env,
         check=True,
     )
     assert "hole Ø28 mm" in cyl_proc.stdout
@@ -461,7 +472,148 @@ def test_cli_list_and_build_dome_and_cylinder(tmp_path: Path) -> None:
         capture_output=True,
         text=True,
         encoding="utf-8",
+        env=utf8_env,
         check=False,
     )
     assert wrong_mode.returncode != 0
     assert "cylinder.json" in wrong_mode.stderr
+
+    clamshell_out = tmp_path / "clamshell"
+    cs_proc = subprocess.run(
+        [
+            sys.executable,
+            str(ROOT / "build.py"),
+            "squishy",
+            "--spec",
+            str(CLAMSHELL_SPEC),
+            "poc_blank",
+            "--out",
+            str(clamshell_out),
+        ],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        env=utf8_env,
+        check=True,
+    )
+    assert "1-piece 8-sided clamshell" in cs_proc.stdout
+    assert (clamshell_out / "page1.svg").exists()
+
+    wrong_donut_cs = subprocess.run(
+        [
+            sys.executable,
+            str(ROOT / "build.py"),
+            "squishy",
+            "--spec",
+            str(CLAMSHELL_SPEC),
+            "example_donut",
+            "--out",
+            str(tmp_path / "wrong_cs"),
+        ],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        env=utf8_env,
+        check=False,
+    )
+    assert wrong_donut_cs.returncode != 0
+    assert "cylinder.json" in wrong_donut_cs.stderr
+
+
+def test_clamshell_validates_and_rejects_bad_geometry(tmp_path: Path) -> None:
+    spec = load_spec(CLAMSHELL_SPEC)
+    assert spec.mode == "clamshell"
+    assert spec.clamshell is not None
+    assert validate_clamshell_spec(spec).ok
+    assert math.isclose(spec.clamshell.overlap_mm, 10.0)
+
+    poc_bundle = build_clamshell_sheets(spec, load_design("poc_blank"))
+    report = validate_clamshell_layout(poc_bundle)
+    assert report.ok, f"clamshell poc_blank failed: {report.errors}"
+    assert len(poc_bundle.fold_segments) == 16
+    assert 'class="fold"' in poc_bundle.pages_svg[0]
+    assert "겹침 10mm" in poc_bundle.pages_svg[0]
+    assert "흰 풀칠 면을 빼고" in poc_bundle.pages_svg[0]
+
+    # Verify side-band artwork indices match closed-shell face pairing and bottom flaps rotate 180° (no mirror flip).
+    stripe_svg = tmp_path / "band.svg"
+    stripe_svg.write_text(
+        '<svg xmlns="http://www.w3.org/2000/svg"><rect width="80" height="25"/></svg>', encoding="utf-8"
+    )
+    band_skin = SquishyPresetSkin(
+        {
+            "name": "clamshell_band_dir",
+            "top": {"type": "solid", "color": "#fff8ee"},
+            "bottom": {"type": "solid", "color": "#fff8ee"},
+            "side": {"type": "image", "path": "band.svg"},
+        },
+        source_dir=tmp_path,
+    )
+    dir_bundle = build_clamshell_sheets(spec, band_skin)
+    assert validate_clamshell_layout(dir_bundle).ok
+    for flap in dir_bundle.flaps:
+        n = spec.clamshell.side_count
+        expected_idx = (n - flap.segment_index) % n if flap.half == "top" else (flap.segment_index + n // 2) % n
+        assert flap.ctx.band_index == expected_idx
+    assert "scale(-1 -1)" in dir_bundle.pages_svg[0]
+    assert "scale(1 -1)" not in dir_bundle.pages_svg[0]
+
+    classic_bundle = build_clamshell_sheets(spec, load_design("example_classic"))
+    assert validate_clamshell_layout(classic_bundle).ok
+
+    # Non-multiple-of-4 even polygons (6- and 10-sided) align cleanly via exact outer bbox shift.
+    for side_count, depth in ((6, 17.5), (10, 14.0)):
+        poly_spec = replace(spec, clamshell=replace(spec.clamshell, side_count=side_count, flap_depth_mm=depth))
+        poly_bundle = build_clamshell_sheets(poly_spec, load_design("poc_blank"))
+        assert validate_clamshell_layout(poly_bundle).ok, f"{side_count}-sided clamshell failed"
+
+    # Extras cutout fits comfortably in bottom-right open space.
+    acc = tmp_path / "ears.svg"
+    acc.write_text('<svg xmlns="http://www.w3.org/2000/svg"><circle cx="10" cy="10" r="8"/></svg>', encoding="utf-8")
+    preset_path = tmp_path / "cs_extras.json"
+    preset_path.write_text(
+        json.dumps(
+            {
+                "name": "cs_extras",
+                "top": {"type": "solid", "color": "#fff8ee"},
+                "bottom": {"type": "solid", "color": "#fff8ee"},
+                "side": {"type": "solid", "color": "#f5c6d6"},
+                "extras": {"path": "ears.svg", "width_mm": 108.0, "height_mm": 44.0},
+            }
+        ),
+        encoding="utf-8",
+    )
+    extra_bundle = build_clamshell_sheets(spec, load_preset_json(preset_path))
+    extra_report = validate_clamshell_layout(extra_bundle)
+    assert extra_report.ok, f"clamshell extras failed: {extra_report.errors}"
+    assert 'id="extras"' in extra_bundle.pages_svg[0]
+
+    # Layout failure paths: oversized diameter collides with ruler_v; oversized extras exits page / overlaps legend.
+    too_big = replace(spec, clamshell=replace(spec.clamshell, diameter_mm=110.0))
+    big_report = validate_clamshell_layout(build_clamshell_sheets(too_big, load_design("poc_blank")))
+    assert not big_report.ok
+    assert any("ruler_v" in err or "exceeds" in err for err in big_report.errors)
+
+    wide_extras = SquishyPresetSkin(
+        {
+            "name": "wide_extras",
+            "top": {"type": "solid", "color": "#ffffff"},
+            "bottom": {"type": "solid", "color": "#ffffff"},
+            "side": {"type": "solid", "color": "#cccccc"},
+            "extras": {"path": "ears.svg", "width_mm": 200.0, "height_mm": 44.0},
+        },
+        source_dir=tmp_path,
+    )
+    wide_report = validate_clamshell_layout(build_clamshell_sheets(spec, wide_extras))
+    assert not wide_report.ok
+    assert any("extras" in err for err in wide_report.errors)
+
+    # Invalid specs assert specific failure reasons.
+    bad_sides = replace(spec, clamshell=replace(spec.clamshell, side_count=7))
+    assert any("even and >= 6" in err for err in validate_clamshell_spec(bad_sides).errors)
+    bad_overlap = replace(spec, clamshell=replace(spec.clamshell, flap_depth_mm=12.0))
+    assert any("overlap" in err for err in validate_clamshell_spec(bad_overlap).errors)
+    bad_collide = replace(spec, clamshell=replace(spec.clamshell, side_count=12, flap_depth_mm=16.1))
+    assert any("bridge" in err for err in validate_clamshell_spec(bad_collide).errors)
+    bad_nan = replace(spec, clamshell=replace(spec.clamshell, flap_depth_mm=math.nan))
+    assert any("finite" in err for err in validate_clamshell_spec(bad_nan).errors)

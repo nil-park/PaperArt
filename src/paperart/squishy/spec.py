@@ -1,4 +1,4 @@
-"""Typed dimension specification loader for dome and cylindrical/donut 3D paper squishies."""
+"""Typed dimension specification loader for dome, cylindrical/donut, and clamshell 3D paper squishies."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ from typing import Any, Literal, cast
 
 from ..page import PageSpec
 
-SquishyMode = Literal["dome", "cylinder"]
+SquishyMode = Literal["dome", "cylinder", "clamshell"]
 
 
 @dataclass(frozen=True)
@@ -82,6 +82,31 @@ class SquishyPrintSpec:
 
 
 @dataclass(frozen=True)
+class SquishyClamshellSpec:
+    diameter_mm: float
+    height_mm: float
+    side_count: int = 8
+    flap_depth_mm: float = 17.5
+    flap_taper_deg: float = 3.0
+
+    @property
+    def radius_mm(self) -> float:
+        return self.diameter_mm / 2.0
+
+    @property
+    def apothem_mm(self) -> float:
+        return self.radius_mm * math.cos(math.pi / self.side_count)
+
+    @property
+    def chord_mm(self) -> float:
+        return self.diameter_mm * math.sin(math.pi / self.side_count)
+
+    @property
+    def overlap_mm(self) -> float:
+        return 2.0 * self.flap_depth_mm - self.height_mm
+
+
+@dataclass(frozen=True)
 class SquishySpec:
     name: str
     description: str
@@ -91,6 +116,7 @@ class SquishySpec:
     print: SquishyPrintSpec
     mode: SquishyMode = "dome"
     cylinder: SquishyCylinderSpec | None = None
+    clamshell: SquishyClamshellSpec | None = None
 
 
 def _require_mapping(data: dict[str, Any], key: str) -> dict[str, Any]:
@@ -107,6 +133,17 @@ def _require_int(data: dict[str, Any], key: str, label: str) -> int:
     return val
 
 
+def _placeholder_shape(count: int, diameter_mm: float) -> SquishyShapeSpec:
+    # Keep dome placeholder fields valid so shared callers see non-degenerate defaults.
+    return SquishyShapeSpec(
+        petal_count=count,
+        cap_diameter_mm=diameter_mm,
+        flat_diameter_mm=max(1.0, diameter_mm * 0.7),
+        skirt_mm=0.0,
+        rim_guide_mm=0.0,
+    )
+
+
 def load_spec(path: str | Path) -> SquishySpec:
     spec_path = Path(path).resolve()
     raw_obj = json.loads(spec_path.read_text(encoding="utf-8"))
@@ -120,8 +157,8 @@ def load_spec(path: str | Path) -> SquishySpec:
     print_raw = _require_mapping(raw, "print")
 
     mode_raw = shape_raw.get("mode", "dome")
-    if not isinstance(mode_raw, str) or mode_raw not in ("dome", "cylinder"):
-        raise ValueError(f"Unsupported squishy shape.mode '{mode_raw}' (expected 'dome' or 'cylinder').")
+    if not isinstance(mode_raw, str) or mode_raw not in ("dome", "cylinder", "clamshell"):
+        raise ValueError(f"Unsupported squishy shape.mode '{mode_raw}' (expected 'dome', 'cylinder', or 'clamshell').")
 
     gsm = _require_int(paper_raw, "gsm", "paper.gsm")
     page = PageSpec(
@@ -138,6 +175,27 @@ def load_spec(path: str | Path) -> SquishySpec:
         guide_stroke_mm=float(print_raw["guide_stroke_mm"]),
     )
 
+    if mode_raw == "clamshell":
+        side_count = _require_int(shape_raw, "side_count", "shape.side_count") if "side_count" in shape_raw else 8
+        cs = SquishyClamshellSpec(
+            diameter_mm=float(shape_raw["diameter_mm"]),
+            height_mm=float(shape_raw["height_mm"]),
+            side_count=side_count,
+            flap_depth_mm=float(shape_raw.get("flap_depth_mm", 17.5)),
+            flap_taper_deg=float(shape_raw.get("flap_taper_deg", 3.0)),
+        )
+        return SquishySpec(
+            name=str(raw["name"]),
+            description=str(raw.get("description", "")),
+            page=page,
+            paper=paper,
+            shape=_placeholder_shape(side_count, cs.diameter_mm),
+            print=pr,
+            mode="clamshell",
+            cylinder=None,
+            clamshell=cs,
+        )
+
     if mode_raw == "cylinder":
         cyl = SquishyCylinderSpec(
             diameter_mm=float(shape_raw["diameter_mm"]),
@@ -145,20 +203,12 @@ def load_spec(path: str | Path) -> SquishySpec:
             hole_diameter_mm=float(shape_raw.get("hole_diameter_mm", 0.0)),
             optional_hole_diameter_mm=float(shape_raw.get("optional_hole_diameter_mm", 0.0)),
         )
-        # Keep dome placeholder fields valid so shared callers see non-degenerate defaults.
-        placeholder = SquishyShapeSpec(
-            petal_count=8,
-            cap_diameter_mm=cyl.diameter_mm,
-            flat_diameter_mm=max(1.0, cyl.diameter_mm * 0.7),
-            skirt_mm=0.0,
-            rim_guide_mm=0.0,
-        )
         return SquishySpec(
             name=str(raw["name"]),
             description=str(raw.get("description", "")),
             page=page,
             paper=paper,
-            shape=placeholder,
+            shape=_placeholder_shape(8, cyl.diameter_mm),
             print=pr,
             mode="cylinder",
             cylinder=cyl,

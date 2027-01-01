@@ -1,0 +1,28 @@
+{
+  "name": "squishy_clamshell",
+  "description": "One-piece 8-sided clamshell 3D paper squishy (A4 landscape 1-page, Ø100mm x 25mm, wide 17.5mm flaps with 10mm glue overlap, 3° taper)",
+  "page": {
+    "width_mm": 297.0,
+    "height_mm": 210.0,
+    "safe_margin_mm": 8.0
+  },
+  "paper": {
+    "gsm": 100,
+    "thickness_mm": 0.12
+  },
+  "shape": {
+    "mode": "clamshell",
+    "diameter_mm": 100.0,
+    "height_mm": 25.0,
+    "side_count": 8,
+    "flap_depth_mm": 17.5,
+    "flap_taper_deg": 3.0
+  },
+  "print": {
+    "bleed_mm": 1.5,
+    "ruler_mm": 50.0,
+    "cut_stroke_mm": 0.35,
+    "fold_stroke_mm": 0.25,
+    "guide_stroke_mm": 0.16
+  }
+}

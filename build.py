@@ -47,6 +47,12 @@ from paperart.poly_cat.spec import load_spec as load_poly_cat_spec
 from paperart.poly_cat.validate import validate_layout as validate_poly_cat_layout
 from paperart.presets import validate_safe_name
 from paperart.printer import default_printer_name
+from paperart.squishy.clamshell import (
+    ClamshellSheetBundle,
+    build_clamshell_sheets,
+    validate_clamshell_layout,
+    validate_clamshell_spec,
+)
 from paperart.squishy.cylinder import (
     CylinderSheetBundle,
     build_cylinder_sheets,
@@ -524,7 +530,9 @@ def _run_squishy(args: argparse.Namespace) -> int:
         print("[ERROR] --out cannot be combined with multiple targets.", file=sys.stderr)
         return 1
 
-    prepared: list[tuple[SquishySpec, SquishySkin, str, str, SquishySheetBundle | CylinderSheetBundle]] = []
+    prepared: list[
+        tuple[SquishySpec, SquishySkin, str, str, SquishySheetBundle | CylinderSheetBundle | ClamshellSheetBundle]
+    ] = []
     seen_slugs: dict[str, str] = {}
     spec_path = Path(args.spec) if args.spec is not None else DEFAULT_SQUISHY_SPEC_PATH
     spec = load_squishy_spec(spec_path)
@@ -543,8 +551,24 @@ def _run_squishy(args: argparse.Namespace) -> int:
             )
             return 1
         seen_slugs[slug] = target
-        sheets: SquishySheetBundle | CylinderSheetBundle
-        if spec.mode == "cylinder":
+        sheets: SquishySheetBundle | CylinderSheetBundle | ClamshellSheetBundle
+        if spec.mode == "clamshell":
+            hole_override = skin.hole_diameter_override()
+            if hole_override is not None and hole_override > 0.0:
+                print(
+                    f"[ERROR] ({target}) Donut presets (hole_diameter_mm > 0) are not supported in clamshell mode; "
+                    "pass --spec specs/squishy/cylinder.json.",
+                    file=sys.stderr,
+                )
+                return 1
+            cs_spec_report = validate_clamshell_spec(spec)
+            if not cs_spec_report.ok:
+                for e in cs_spec_report.errors:
+                    print(f"[ERROR] ({target}) {e}", file=sys.stderr)
+                return 1
+            sheets = build_clamshell_sheets(spec, skin)
+            report = validate_clamshell_layout(sheets)
+        elif spec.mode == "cylinder":
             cyl_spec_report = validate_cylinder_spec(spec, hole_diameter_override=skin.hole_diameter_override())
             if not cyl_spec_report.ok:
                 for e in cyl_spec_report.errors:
@@ -554,10 +578,17 @@ def _run_squishy(args: argparse.Namespace) -> int:
             report = validate_cylinder_layout(sheets)
         else:
             hole_override = skin.hole_diameter_override()
-            if (hole_override is not None and hole_override > 0.0) or skin.extra_cutout() is not None:
+            if hole_override is not None and hole_override > 0.0:
                 print(
-                    f"[ERROR] ({target}) Preset requires cylinder mode (hole_diameter_mm or extras); "
+                    f"[ERROR] ({target}) Preset requires cylinder mode (hole_diameter_mm > 0); "
                     "pass --spec specs/squishy/cylinder.json.",
+                    file=sys.stderr,
+                )
+                return 1
+            if skin.extra_cutout() is not None:
+                print(
+                    f"[ERROR] ({target}) Preset uses extras cutouts not supported in dome mode; "
+                    "pass --spec specs/squishy/cylinder.json or specs/squishy/clamshell.json.",
                     file=sys.stderr,
                 )
                 return 1
@@ -591,7 +622,13 @@ def _run_squishy(args: argparse.Namespace) -> int:
             media_type=args.media_type,
         )
         print(f"OK: {target} -> {slug} ({spec.name}, {len(sheets.pages_svg)} page(s))")
-        if isinstance(sheets, CylinderSheetBundle) and spec.cylinder is not None:
+        if isinstance(sheets, ClamshellSheetBundle) and spec.clamshell is not None:
+            cs = spec.clamshell
+            print(
+                f"  Shape    : 1-piece {cs.side_count}-sided clamshell Ø{cs.diameter_mm:g} x {cs.height_mm:g} mm, "
+                f"flaps {cs.flap_depth_mm:g} mm (overlap {cs.overlap_mm:g} mm)"
+            )
+        elif isinstance(sheets, CylinderSheetBundle) and spec.cylinder is not None:
             hole_info = f", hole Ø{sheets.hole_diameter_mm:g} mm" if sheets.hole_diameter_mm > 0.0 else ""
             print(
                 f"  Shape    : Ø{spec.cylinder.diameter_mm:g} x {spec.cylinder.height_mm:g} mm"
