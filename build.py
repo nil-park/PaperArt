@@ -74,6 +74,11 @@ def _add_common_output_args(parser: argparse.ArgumentParser, default_out: str) -
     parser.add_argument("--print-dry-run", action="store_true", help="Verify print geometry without sending paper.")
     parser.add_argument("--printer", default=None, help=f"Target Windows printer (default: {default_printer_name()}).")
     parser.add_argument("--print-dpi", type=int, default=300, help="Raster DPI for direct printing (default: 300).")
+    parser.add_argument(
+        "--media-type",
+        default=None,
+        help="Optional per-job PrintTicket PageMediaType (e.g. ns0001:StationeryHeavyweight).",
+    )
 
 
 def parse_args() -> argparse.Namespace:
@@ -194,6 +199,7 @@ def _run_clicker(args: argparse.Namespace) -> int:
             print_dry_run=args.print_dry_run,
             printer=args.printer,
             print_dpi=args.print_dpi,
+            media_type=args.media_type,
         )
         print(f"OK: {target} -> {slug} ({spec.name}, {len(sheets.pages_svg)} page(s))")
         print(
@@ -276,6 +282,7 @@ def _run_kaleidocycle(args: argparse.Namespace) -> int:
             print_dry_run=args.print_dry_run,
             printer=args.printer,
             print_dpi=args.print_dpi,
+            media_type=args.media_type,
         )
         preview_path: Path | None = None
         if args.preview:
@@ -371,6 +378,7 @@ def _run_piano(args: argparse.Namespace) -> int:
             print_dry_run=args.print_dry_run,
             printer=args.printer,
             print_dpi=args.print_dpi,
+            media_type=args.media_type,
         )
         print(f"OK: {target} -> {slug} ({spec.name}, {len(sheets.pages_svg)} page(s))")
         print(
@@ -449,6 +457,7 @@ def _run_poly_cat(args: argparse.Namespace) -> int:
             print_dry_run=args.print_dry_run,
             printer=args.printer,
             print_dpi=args.print_dpi,
+            media_type=args.media_type,
         )
         preview_path: Path | None = None
         if args.preview:

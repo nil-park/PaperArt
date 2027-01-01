@@ -49,6 +49,7 @@ def write_and_export_sheets(
     print_dry_run: bool = False,
     printer: str | None = None,
     print_dpi: int = 300,
+    media_type: str | None = None,
 ) -> ExportResult:
     out_dir.mkdir(parents=True, exist_ok=True)
     clean_previous_outputs(out_dir, slug)
@@ -84,6 +85,7 @@ def write_and_export_sheets(
             printer_name=printer,
             dry_run=print_dry_run and not do_print,
             job_name=job_name,
+            media_type=media_type,
         )
 
     return ExportResult(

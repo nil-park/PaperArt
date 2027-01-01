@@ -10,11 +10,127 @@ param(
     [switch]$Landscape,
     [switch]$DryRun,
     [string]$JobName = "PaperArt Clicker",
-    [string]$PrintToFile = ""
+    [string]$PrintToFile = "",
+    [string]$MediaType = ""
 )
 
 $ErrorActionPreference = "Stop"
 Add-Type -AssemblyName System.Drawing
+
+function Read-DevModeBytes([IntPtr]$hGlobal) {
+    if (-not ("PaperArtNative.GlobalMem" -as [type])) {
+        Add-Type -Namespace PaperArtNative -Name GlobalMem -MemberDefinition @'
+[System.Runtime.InteropServices.DllImport("kernel32.dll")]
+public static extern System.UIntPtr GlobalSize(System.IntPtr hMem);
+[System.Runtime.InteropServices.DllImport("kernel32.dll")]
+public static extern System.IntPtr GlobalLock(System.IntPtr hMem);
+[System.Runtime.InteropServices.DllImport("kernel32.dll")]
+[return: System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.Bool)]
+public static extern bool GlobalUnlock(System.IntPtr hMem);
+[System.Runtime.InteropServices.DllImport("kernel32.dll")]
+public static extern System.IntPtr GlobalFree(System.IntPtr hMem);
+'@
+    }
+    $size = [int][PaperArtNative.GlobalMem]::GlobalSize($hGlobal).ToUInt64()
+    if ($size -le 0) {
+        throw "Failed to read DEVMODE size from HGLOBAL."
+    }
+    $ptr = [PaperArtNative.GlobalMem]::GlobalLock($hGlobal)
+    if ($ptr -eq [IntPtr]::Zero) {
+        throw "Failed to lock DEVMODE HGLOBAL."
+    }
+    try {
+        $bytes = New-Object byte[] $size
+        [System.Runtime.InteropServices.Marshal]::Copy($ptr, $bytes, 0, $size)
+        return ,$bytes
+    } finally {
+        [void][PaperArtNative.GlobalMem]::GlobalUnlock($hGlobal)
+    }
+}
+
+function Get-MediaTypeFromPrintTicketXml([string]$xmlText) {
+    $m = [regex]::Match(
+        $xmlText,
+        '<psf:Feature name="psk:PageMediaType">.*?<psf:Option name="([^"]+)"',
+        [System.Text.RegularExpressions.RegexOptions]::Singleline
+    )
+    if ($m.Success) { return $m.Groups[1].Value }
+    return ""
+}
+
+function Apply-JobMediaType([System.Drawing.Printing.PrintDocument]$doc, [string]$printerName, [string]$mediaType) {
+    Add-Type -AssemblyName System.Printing
+    Add-Type -AssemblyName ReachFramework
+
+    $server = New-Object System.Printing.LocalPrintServer
+    $queue = $server.GetPrintQueue($printerName)
+    $conv = New-Object System.Printing.Interop.PrintTicketConverter($printerName, $queue.ClientPrintSchemaVersion)
+    try {
+        $capsStream = $queue.GetPrintCapabilitiesAsXml()
+        $cr = New-Object System.IO.StreamReader($capsStream)
+        $capsXml = $cr.ReadToEnd()
+        $cr.Dispose()
+        $capsStream.Dispose()
+
+        $capsDoc = New-Object System.Xml.XmlDocument
+        $capsDoc.LoadXml($capsXml)
+        $nsm = New-Object System.Xml.XmlNamespaceManager($capsDoc.NameTable)
+        $nsm.AddNamespace("psf", "http://schemas.microsoft.com/windows/2003/08/printing/printschemaframework")
+        $escapedMedia = [System.Security.SecurityElement]::Escape($mediaType)
+        $matchedOpt = $capsDoc.SelectNodes("//psf:Feature[@name='psk:PageMediaType']/psf:Option", $nsm) | Where-Object { $_.GetAttribute("name") -eq $mediaType } | Select-Object -First 1
+        if ($null -eq $matchedOpt) {
+            throw "Requested MediaType '$mediaType' is not supported by printer '$printerName'."
+        }
+
+        $nsAttr = ""
+        if ($mediaType.Contains(":")) {
+            $prefix = $mediaType.Split(":")[0]
+            if ($prefix -notin @("psk", "psf", "xsi", "xsd")) {
+                $uri = $capsDoc.DocumentElement.GetAttribute("xmlns:$prefix")
+                if (-not $uri) {
+                    throw "Namespace URI not found for prefix '$prefix' in printer capabilities."
+                }
+                $escapedUri = [System.Security.SecurityElement]::Escape($uri)
+                $nsAttr = " xmlns:$prefix=`"$escapedUri`""
+            }
+        }
+
+        $deltaXml = (
+            '<?xml version="1.0" encoding="utf-8"?>' +
+            '<psf:PrintTicket version="1" ' +
+            'xmlns:psf="http://schemas.microsoft.com/windows/2003/08/printing/printschemaframework" ' +
+            'xmlns:psk="http://schemas.microsoft.com/windows/2003/08/printing/printschemakeywords"' +
+            $nsAttr + '>' +
+            '<psf:Feature name="psk:PageMediaType">' +
+            "<psf:Option name=`"$escapedMedia`"/>" +
+            '</psf:Feature></psf:PrintTicket>'
+        )
+        $ms = New-Object System.IO.MemoryStream(,([System.Text.Encoding]::UTF8.GetBytes($deltaXml)))
+        try {
+            $deltaPt = New-Object System.Printing.PrintTicket($ms)
+        } finally {
+            $ms.Dispose()
+        }
+
+        $merged = $queue.MergeAndValidatePrintTicket($queue.UserPrintTicket, $deltaPt).ValidatedPrintTicket
+        $dmBytes = $conv.ConvertPrintTicketToDevMode($merged, [System.Printing.Interop.BaseDevModeType]::UserDefault)
+        $hglobal = [System.Runtime.InteropServices.Marshal]::AllocHGlobal($dmBytes.Length)
+        try {
+            [System.Runtime.InteropServices.Marshal]::Copy($dmBytes, 0, $hglobal, $dmBytes.Length)
+            $doc.PrinterSettings.SetHdevmode($hglobal)
+            $doc.DefaultPageSettings.SetHdevmode($hglobal)
+        } finally {
+            [System.Runtime.InteropServices.Marshal]::FreeHGlobal($hglobal)
+        }
+        return $conv
+    } catch {
+        $conv.Dispose()
+        throw
+    } finally {
+        $queue.Dispose()
+        $server.Dispose()
+    }
+}
 
 $resolvedImages = @()
 foreach ($imgPath in $Images) {
@@ -34,6 +150,11 @@ if ($PrintToFile -ne "") {
     $pd.PrinterSettings.PrintFileName = $PrintToFile
 }
 
+$mediaConv = $null
+if ($MediaType -ne "") {
+    $mediaConv = Apply-JobMediaType $pd $PrinterName $MediaType
+}
+
 $a4 = $pd.PrinterSettings.PaperSizes | Where-Object { $_.Kind -eq [System.Drawing.Printing.PaperKind]::A4 } | Select-Object -First 1
 if ($null -ne $a4) {
     $pd.DefaultPageSettings.PaperSize = $a4
@@ -45,6 +166,30 @@ $rotateForPortrait = [bool]$Landscape -and ($WidthMm -gt $HeightMm)
 $pd.DefaultPageSettings.Landscape = $false
 $pd.DefaultPageSettings.Margins = New-Object System.Drawing.Printing.Margins(0, 0, 0, 0)
 $pd.OriginAtMargins = $false
+
+if ($null -ne $mediaConv) {
+    try {
+        $hBack = $pd.PrinterSettings.GetHdevmode($pd.DefaultPageSettings)
+        try {
+            $dmBack = Read-DevModeBytes $hBack
+        } finally {
+            [void][PaperArtNative.GlobalMem]::GlobalFree($hBack)
+        }
+        $ptBack = $mediaConv.ConvertDevModeToPrintTicket($dmBack)
+        $bs = $ptBack.GetXmlStream()
+        $br = New-Object System.IO.StreamReader($bs)
+        $backXml = $br.ReadToEnd()
+        $br.Dispose()
+        $bs.Dispose()
+        $effectiveMedia = Get-MediaTypeFromPrintTicketXml $backXml
+        Write-Output "MEDIA_REQUESTED=$MediaType MEDIA_EFFECTIVE=$effectiveMedia"
+        if ($effectiveMedia -ne $MediaType) {
+            throw "MediaType did not persist after DEVMODE roundtrip: requested='$MediaType', effective='$effectiveMedia'."
+        }
+    } finally {
+        $mediaConv.Dispose()
+    }
+}
 
 if ($DryRun) {
     $pd.PrintController = New-Object System.Drawing.Printing.PreviewPrintController

@@ -22,6 +22,7 @@ def print_pages(
     printer_name: str | None = None,
     dry_run: bool = False,
     job_name: str = "PaperArt",
+    media_type: str | None = None,
 ) -> str:
     target = printer_name or default_printer_name()
     landscape = page.width_mm > page.height_mm
@@ -35,6 +36,9 @@ def print_pages(
         flags += " -Landscape"
     if dry_run:
         flags += " -DryRun"
+    if media_type:
+        ps_media = media_type.replace("'", "''")
+        flags += f" -MediaType '{ps_media}'"
     ps_cmd = (
         f"& '{ps_script}' -PrinterName '{ps_printer}' "
         f"-WidthMm {page.width_mm:g} -HeightMm {page.height_mm:g} "
