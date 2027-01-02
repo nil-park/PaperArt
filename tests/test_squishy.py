@@ -561,11 +561,85 @@ def test_clamshell_validates_and_rejects_bad_geometry(tmp_path: Path) -> None:
     classic_bundle = build_clamshell_sheets(spec, load_design("example_classic"))
     assert validate_clamshell_layout(classic_bundle).ok
 
-    # Non-multiple-of-4 even polygons (6- and 10-sided) align cleanly via exact outer bbox shift.
-    for side_count, depth in ((6, 17.5), (10, 14.0)):
+    # Verify default curved clamshell widens flaps/bridge (+2 mm/side) and stays simple.
+    assert math.isclose(spec.clamshell.flap_bulge_mm, 2.0)
+    assert math.isclose(spec.clamshell.flap_taper_deg, 0.0)
+    assert "곡선 +2mm" in poc_bundle.pages_svg[0]
+    assert len(poc_bundle.outer_contour) > 48
+    bridge_flaps = [f for f in poc_bundle.flaps if f.is_bridge]
+    assert len(bridge_flaps) == 1
+    assert math.isclose(bridge_flaps[0].ctx.side_pad_mm, 2.0)
+    assert sum(1 for f in poc_bundle.flaps if f.p0_faces_bridge or f.p1_faces_bridge) == 4
+
+    # Backward compatibility: flap_bulge_mm=0.0 reproduces straight trapezoid contour.
+    straight_spec = replace(spec, clamshell=replace(spec.clamshell, flap_bulge_mm=0.0, flap_taper_deg=3.0))
+    straight_bundle = build_clamshell_sheets(straight_spec, load_design("poc_blank"))
+    assert validate_clamshell_layout(straight_bundle).ok
+    assert len(straight_bundle.outer_contour) == 44
+    assert "곡선 +" not in straight_bundle.pages_svg[0]
+
+    def _bridge_flap_tip_gaps(bundle: object) -> tuple[float, float]:
+        from paperart.squishy.clamshell import ClamshellSheetBundle
+
+        assert isinstance(bundle, ClamshellSheetBundle)
+        assert bundle.spec.clamshell is not None
+        cs_b = bundle.spec.clamshell
+        bridge_f = next(f for f in bundle.flaps if f.is_bridge)
+        mid_x = bridge_f.p0[0] + cs_b.height_mm * 0.5
+        y_clear = cs_b.flap_bulge_mm + 0.1
+        top_y, bot_y = bridge_f.p0[1], bridge_f.p1[1]
+        lt = [p[0] for p in bundle.outer_contour if top_y - 20.0 <= p[1] < top_y - y_clear and p[0] < mid_x]
+        rt = [p[0] for p in bundle.outer_contour if top_y - 20.0 <= p[1] < top_y - y_clear and p[0] > mid_x]
+        lb = [p[0] for p in bundle.outer_contour if bot_y + y_clear < p[1] <= bot_y + 20.0 and p[0] < mid_x]
+        rb = [p[0] for p in bundle.outer_contour if bot_y + y_clear < p[1] <= bot_y + 20.0 and p[0] > mid_x]
+        return (min(rt) - max(lt), min(rb) - max(lb))
+
+    # Non-multiple-of-4 even polygons (6- and 10-sided) align cleanly and keep >= 0.9 mm tip gap across the bridge.
+    for side_count, depth in ((6, 17.5), (8, 17.5), (10, 14.0)):
         poly_spec = replace(spec, clamshell=replace(spec.clamshell, side_count=side_count, flap_depth_mm=depth))
         poly_bundle = build_clamshell_sheets(poly_spec, load_design("poc_blank"))
         assert validate_clamshell_layout(poly_bundle).ok, f"{side_count}-sided clamshell failed"
+        top_gap, bot_gap = _bridge_flap_tip_gaps(poly_bundle)
+        assert top_gap >= 0.9 and bot_gap >= 0.9, (
+            f"{side_count}-sided tip gaps too small: {top_gap:.2f}, {bot_gap:.2f}"
+        )
+
+    # Panoramic image mirrors only the 3 edge-reaching seam sides (band 0 left + two band n-1 rights).
+    wrap_svg = dir_bundle.pages_svg[0]
+    assert wrap_svg.count("scale(-1 1)") == 3
+    for flap in dir_bundle.flaps:
+        marker = f'id="art-{flap.ctx.part_id}"'
+        seg = wrap_svg.split(marker, 1)[1].split('id="art-', 1)[0]
+        if flap.ctx.band_index in (0, spec.clamshell.side_count - 1):
+            assert "scale(-1 1)" in seg
+        else:
+            assert "scale(-1 1)" not in seg
+
+    # Vertical offset still mirrors seam edges; scaled-down icon that does not reach edges must NOT mirror.
+    oy_skin = SquishyPresetSkin(
+        {
+            "name": "clamshell_oy",
+            "top": {"type": "solid", "color": "#fff8ee"},
+            "bottom": {"type": "solid", "color": "#fff8ee"},
+            "side": {"type": "image", "path": "band.svg", "offset_y_mm": 1.0},
+        },
+        source_dir=tmp_path,
+    )
+    assert build_clamshell_sheets(spec, oy_skin).pages_svg[0].count("scale(-1 1)") == 3
+
+    small_icon_skin = SquishyPresetSkin(
+        {
+            "name": "clamshell_small_icon",
+            "top": {"type": "solid", "color": "#fff8ee"},
+            "bottom": {"type": "solid", "color": "#fff8ee"},
+            "side": {"type": "icon", "path": "band.svg", "scale": 0.5},
+        },
+        source_dir=tmp_path,
+    )
+    assert build_clamshell_sheets(spec, small_icon_skin).pages_svg[0].count("scale(-1 1)") == 0
+
+    # Bridge clipPath stops at the vertex fold line (zero bleed intrusion past v=0 / v=height).
+    assert '<clipPath id="clip-bridge_0"><path d="M 0 -1.5 L ' in poc_bundle.pages_svg[0]
 
     # Extras cutout fits comfortably in bottom-right open space.
     acc = tmp_path / "ears.svg"
@@ -613,7 +687,25 @@ def test_clamshell_validates_and_rejects_bad_geometry(tmp_path: Path) -> None:
     assert any("even and >= 6" in err for err in validate_clamshell_spec(bad_sides).errors)
     bad_overlap = replace(spec, clamshell=replace(spec.clamshell, flap_depth_mm=12.0))
     assert any("overlap" in err for err in validate_clamshell_spec(bad_overlap).errors)
-    bad_collide = replace(spec, clamshell=replace(spec.clamshell, side_count=12, flap_depth_mm=16.1))
+    bad_collide = replace(spec, clamshell=replace(spec.clamshell, side_count=12, flap_depth_mm=17.5))
     assert any("bridge" in err for err in validate_clamshell_spec(bad_collide).errors)
     bad_nan = replace(spec, clamshell=replace(spec.clamshell, flap_depth_mm=math.nan))
     assert any("finite" in err for err in validate_clamshell_spec(bad_nan).errors)
+    bad_neg_bulge = replace(spec, clamshell=replace(spec.clamshell, flap_bulge_mm=-0.5))
+    assert any("flap_bulge_mm" in err for err in validate_clamshell_spec(bad_neg_bulge).errors)
+    bad_huge_bulge = replace(spec, clamshell=replace(spec.clamshell, flap_bulge_mm=4.0))
+    assert any("flap_bulge_mm" in err for err in validate_clamshell_spec(bad_huge_bulge).errors)
+    # Non-45° sector regression checks (exact reach formula passes layout with >= 0.9 mm tip gap).
+    for sides, depth, bulge in ((10, 16.0, 2.0), (12, 15.0, 2.0), (10, 17.5, 1.0)):
+        poly_spec = replace(
+            spec, clamshell=replace(spec.clamshell, side_count=sides, flap_depth_mm=depth, flap_bulge_mm=bulge)
+        )
+        poly_bundle = build_clamshell_sheets(poly_spec, load_design("poc_blank"))
+        assert validate_clamshell_layout(poly_bundle).ok, f"n={sides}, d={depth}, b={bulge} failed"
+        top_gap, bot_gap = _bridge_flap_tip_gaps(poly_bundle)
+        assert top_gap >= 0.9 and bot_gap >= 0.9, f"n={sides}, d={depth}, b={bulge} gaps: {top_gap:.2f}, {bot_gap:.2f}"
+    bad_straight_collide = replace(
+        spec,
+        clamshell=replace(spec.clamshell, side_count=12, flap_depth_mm=16.1, flap_bulge_mm=0.0, flap_taper_deg=3.0),
+    )
+    assert any("bridge" in err for err in validate_clamshell_spec(bad_straight_collide).errors)

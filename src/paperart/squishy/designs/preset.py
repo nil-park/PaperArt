@@ -8,7 +8,7 @@ import mimetypes
 from pathlib import Path
 from typing import Any, cast
 
-from ...assets import image_data_uri, resolve_asset_path, shaded_wall, solid_panel, svg_data_uri, validate_hex_color
+from ...assets import image_data_uri, resolve_asset_path, shaded_wall, svg_data_uri, validate_hex_color
 from ...presets import ThemeStyle, merge_dicts, validate_safe_name
 from ...svg import fmt
 from .base import BaseSquishySkin, SquishyBandCtx, SquishyExtraCfg, SquishyPartCtx
@@ -336,19 +336,36 @@ class SquishyPresetSkin(BaseSquishySkin):
         cfg = self._side_inner if ctx.role == "inner" else self._side_outer
         kind = str(cfg["type"])
         b = ctx.bleed_mm
+        sb = b + ctx.side_pad_mm
         w, h = ctx.width_mm, ctx.height_mm
+
+        def band_rect(fill: str) -> str:
+            return (
+                f'<rect x="{fmt(-sb)}" y="{fmt(-b)}" '
+                f'width="{fmt(w + 2.0 * sb)}" height="{fmt(h + 2.0 * b)}" '
+                f'fill="{fill}" stroke="none"/>'
+            )
+
         if kind == "solid":
-            col = validate_hex_color(cfg["color"], f"{ctx.part_id}.color")
-            return solid_panel(w, h, col, bleed=b)
+            return band_rect(validate_hex_color(cfg["color"], f"{ctx.part_id}.color"))
         if kind == "radial":
-            return f'<rect x="{fmt(-b)}" y="{fmt(-b)}" width="{fmt(w + 2.0 * b)}" height="{fmt(h + 2.0 * b)}" fill="url(#sq-grad-{ctx.part_id})" stroke="none"/>'
+            return band_rect(f"url(#sq-grad-{ctx.part_id})")
         if kind == "shaded":
-            return shaded_wall(w, h, cfg["top_color"], cfg["bottom_color"], bleed=b, bands=int(cfg.get("bands", 16)))
+            shaded = shaded_wall(
+                w + 2.0 * ctx.side_pad_mm,
+                h,
+                cfg["top_color"],
+                cfg["bottom_color"],
+                bleed=b,
+                bands=int(cfg.get("bands", 16)),
+            )
+            if ctx.side_pad_mm > 0.0:
+                return f'<g transform="translate({fmt(-ctx.side_pad_mm)} 0)">{shaded}</g>'
+            return shaded
 
         parts: list[str] = []
         if kind == "icon" and cfg.get("bg_color") is not None:
-            bg = validate_hex_color(cfg["bg_color"], f"{ctx.part_id}.bg_color")
-            parts.append(solid_panel(w, h, bg, bleed=b))
+            parts.append(band_rect(validate_hex_color(cfg["bg_color"], f"{ctx.part_id}.bg_color")))
 
         href = self._asset_data_uri(cfg, ctx.part_id)
         scale = float(cfg.get("scale", 1.0))
@@ -363,22 +380,27 @@ class SquishyPresetSkin(BaseSquishySkin):
         span_h = (h + 2.0 * b) * scale
         cx = ctx.full_length_mm / 2.0 - ctx.band_index * w + ox
         cy = h / 2.0 + oy
-        if ox == 0.0 and oy == 0.0 and rot == 0.0:
-            parts.append(
-                f'<image x="{fmt(cx - span_w / 2.0)}" y="{fmt(cy - span_h / 2.0)}" '
+        if rot == 0.0:
+            x0 = cx - span_w / 2.0
+            y0 = cy - span_h / 2.0
+            # Mirror the edge slice outward only when the image reaches the band edge without covering the full side pad.
+            primary = (
+                f'<image x="{fmt(x0)}" y="{fmt(y0)}" '
                 f'width="{fmt(span_w)}" height="{fmt(span_h)}" '
                 f'preserveAspectRatio="{par}"{pixelated} href="{href}"/>'
             )
+            if ctx.side_pad_mm > 0.0 and ctx.band_index == 0 and -sb < x0 <= 0.0:
+                parts.append(f'<g transform="translate({fmt(2.0 * x0)} 0) scale(-1 1)">{primary}</g>')
+            if ctx.side_pad_mm > 0.0 and ctx.band_index == ctx.band_count - 1 and w <= x0 + span_w < w + sb:
+                parts.append(f'<g transform="translate({fmt(2.0 * (x0 + span_w))} 0) scale(-1 1)">{primary}</g>')
+            parts.append(primary)
         else:
             img_tag = (
                 f'<image x="{fmt(-span_w / 2.0)}" y="{fmt(-span_h / 2.0)}" '
                 f'width="{fmt(span_w)}" height="{fmt(span_h)}" '
                 f'preserveAspectRatio="{par}"{pixelated} href="{href}"/>'
             )
-            tf = f"translate({fmt(cx)} {fmt(cy)})"
-            if rot != 0.0:
-                tf = f"{tf} rotate({fmt(rot)})"
-            parts.append(f'<g transform="{tf}">{img_tag}</g>')
+            parts.append(f'<g transform="translate({fmt(cx)} {fmt(cy)}) rotate({fmt(rot)})">{img_tag}</g>')
         return "\n".join(parts)
 
 

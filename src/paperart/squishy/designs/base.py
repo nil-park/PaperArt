@@ -31,6 +31,7 @@ class SquishyBandCtx:
     height_mm: float
     full_length_mm: float
     bleed_mm: float
+    side_pad_mm: float = 0.0
 
 
 @dataclass(frozen=True)

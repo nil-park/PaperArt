@@ -88,6 +88,7 @@ class SquishyClamshellSpec:
     side_count: int = 8
     flap_depth_mm: float = 17.5
     flap_taper_deg: float = 3.0
+    flap_bulge_mm: float = 0.0
 
     @property
     def radius_mm(self) -> float:
@@ -183,6 +184,7 @@ def load_spec(path: str | Path) -> SquishySpec:
             side_count=side_count,
             flap_depth_mm=float(shape_raw.get("flap_depth_mm", 17.5)),
             flap_taper_deg=float(shape_raw.get("flap_taper_deg", 3.0)),
+            flap_bulge_mm=float(shape_raw.get("flap_bulge_mm", 0.0)),
         )
         return SquishySpec(
             name=str(raw["name"]),

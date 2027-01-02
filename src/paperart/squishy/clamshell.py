@@ -10,7 +10,10 @@ from ..net import BBox, ValidationReport, bbox, check_bbox_in_page, check_outer_
 from ..svg import Point, fmt, group, path_d, text, wrap_svg
 from .designs.base import HalfName, SquishyBandCtx, SquishyPartCtx, SquishySkin
 from .layout import build_squishy_css
-from .spec import SquishySpec
+from .spec import SquishyClamshellSpec, SquishySpec
+
+_CURVE_STEPS = 16
+_MIN_TIP_HALF_GAP_MM = 0.5
 
 
 @dataclass(frozen=True)
@@ -22,6 +25,8 @@ class ClamshellFlap:
     p1: Point
     mid_angle_rad: float
     is_bridge: bool = False
+    p0_faces_bridge: bool = False
+    p1_faces_bridge: bool = False
 
 
 @dataclass(frozen=True)
@@ -52,8 +57,48 @@ def _shift_pt(pt: Point, dx: float, dy: float) -> Point:
     return (pt[0] + dx, pt[1] + dy)
 
 
+def _bridge_tip_limit(cs: SquishyClamshellSpec, min_half_gap_mm: float = _MIN_TIP_HALF_GAP_MM) -> float:
+    sector = 2.0 * math.pi / cs.side_count
+    taper_tip = cs.flap_depth_mm * math.tan(math.radians(cs.flap_taper_deg))
+    # Reach along the bridge axis is v*cos(sector) + (flare - taper)*sin(sector); sin(sector) > 0 for even n >= 6.
+    return (cs.height_mm * 0.5 - min_half_gap_mm - cs.flap_depth_mm * math.cos(sector)) / math.sin(sector) + taper_tip
+
+
+def _flare_at(
+    v: float,
+    *,
+    height: float,
+    depth: float,
+    bulge: float,
+    tip_limit: float | None = None,
+) -> float:
+    """Outward half-width bulge along a panel edge at distance v from the cap fold."""
+    if bulge <= 0.0:
+        return 0.0
+    vc = max(0.0, min(height, v))
+    fs = bulge * math.sin(math.pi * vc / height)
+    if tip_limit is None or depth <= 0.0:
+        return fs
+    sin_tip = bulge * math.sin(math.pi * min(depth, height) / height)
+    if sin_tip <= tip_limit:
+        return fs
+    # Quadratic ease-out stays C1 at v_start and avoids a sharp neck right before the flap tip.
+    v_start = min(height * 0.46, depth * 0.66)
+    if vc <= v_start:
+        return fs
+    u = max(0.0, min(1.0, (vc - v_start) / max(1e-9, depth - v_start)))
+    u2 = u * u
+    return fs * (1.0 - u2) + tip_limit * u2
+
+
 def _band_ctx(
-    part_id: str, band_index: int, side_count: int, chord: float, height: float, bleed: float
+    part_id: str,
+    band_index: int,
+    side_count: int,
+    chord: float,
+    height: float,
+    bleed: float,
+    side_pad: float = 0.0,
 ) -> SquishyBandCtx:
     return SquishyBandCtx(
         part_id=part_id,
@@ -64,26 +109,86 @@ def _band_ctx(
         height_mm=height,
         full_length_mm=chord * side_count,
         bleed_mm=bleed,
+        side_pad_mm=side_pad,
     )
 
 
-def _flap_trapezoid_local(
+def _flap_clip_local(
     chord: float,
+    height: float,
     depth: float,
     taper: float,
+    bulge: float,
+    side_count: int,
     *,
     v_top: float,
     v_bottom: float,
     side_pad: float = 0.0,
+    p0_tip_limit: float | None = None,
+    p1_tip_limit: float | None = None,
 ) -> tuple[Point, ...]:
-    t_bot = taper * (v_bottom / depth)
-    t_top = taper * (max(0.0, v_top) / depth)
-    return (
-        (t_top - side_pad, v_top),
-        (chord - t_top + side_pad, v_top),
-        (chord - t_bot + side_pad, v_bottom),
-        (t_bot - side_pad, v_bottom),
-    )
+    sector = 2.0 * math.pi / side_count
+    bisector_slope = math.tan(sector * 0.5)
+    cos_s = math.cos(sector)
+    sin_s = math.sin(sector)
+    steps = _CURVE_STEPS if bulge > 0.0 or side_pad > 0.0 else 1
+    vs = [v_top + (v_bottom - v_top) * i / steps for i in range(steps + 1)]
+    pts: list[Point] = []
+
+    def _edge_pad(v: float, delta: float, faces_bridge: bool) -> float:
+        if v <= 0.0 or side_pad <= 0.0:
+            return 0.0
+        # Keep bleed on its own side of the vertex bisector and (on bridge-facing edges) before the bridge midpoint.
+        pad = min(side_pad, max(0.0, v * bisector_slope - delta))
+        if faces_bridge:
+            xf = v * cos_s + delta * sin_s
+            pad = min(pad, max(0.0, (height * 0.5 - xf) / sin_s))
+        return pad
+
+    # Local x=0 is the p1 edge; local x=chord is the p0 edge.
+    for v in vs:
+        t_v = taper * (max(0.0, v) / depth)
+        f_p1 = _flare_at(v, height=height, depth=depth, bulge=bulge, tip_limit=p1_tip_limit)
+        d_p1 = f_p1 - t_v
+        pad_p1 = _edge_pad(v, d_p1, faces_bridge=p1_tip_limit is not None)
+        pts.append((-d_p1 - pad_p1, v))
+    for v in reversed(vs):
+        t_v = taper * (max(0.0, v) / depth)
+        f_p0 = _flare_at(v, height=height, depth=depth, bulge=bulge, tip_limit=p0_tip_limit)
+        d_p0 = f_p0 - t_v
+        pad_p0 = _edge_pad(v, d_p0, faces_bridge=p0_tip_limit is not None)
+        pts.append((chord + d_p0 + pad_p0, v))
+    return tuple(pts)
+
+
+def _bridge_clip_local(
+    chord: float,
+    height: float,
+    bulge: float,
+    side_count: int,
+    *,
+    bleed: float,
+) -> tuple[Point, ...]:
+    bisector_slope = math.tan(math.pi / side_count)
+    steps = _CURVE_STEPS if bulge > 0.0 or bleed > 0.0 else 1
+    vs = [-bleed + (height + 2.0 * bleed) * i / steps for i in range(steps + 1)]
+    pts: list[Point] = []
+
+    def _pad_at(v: float, f: float) -> float:
+        if v <= 0.0 or v >= height or bleed <= 0.0:
+            return 0.0
+        d_end = min(v, height - v)
+        return min(bleed, max(0.0, d_end * bisector_slope - f))
+
+    for v in vs:
+        f = _flare_at(v, height=height, depth=height, bulge=bulge)
+        pad = _pad_at(v, f)
+        pts.append((-f - pad, v))
+    for v in reversed(vs):
+        f = _flare_at(v, height=height, depth=height, bulge=bulge)
+        pad = _pad_at(v, f)
+        pts.append((chord + f + pad, v))
+    return tuple(pts)
 
 
 def validate_clamshell_spec(spec: SquishySpec) -> ValidationReport:
@@ -108,6 +213,8 @@ def validate_clamshell_spec(spec: SquishySpec) -> ValidationReport:
         errors.append(f"clamshell flap_depth_mm ({cs.flap_depth_mm:g}) must be finite and > 0.")
     if not math.isfinite(cs.flap_taper_deg) or not 0.0 <= cs.flap_taper_deg <= 30.0:
         errors.append(f"clamshell flap_taper_deg ({cs.flap_taper_deg:g}) must be finite and in [0, 30].")
+    if not math.isfinite(cs.flap_bulge_mm) or cs.flap_bulge_mm < 0.0:
+        errors.append(f"clamshell flap_bulge_mm ({cs.flap_bulge_mm:g}) must be finite and >= 0.")
     if not math.isfinite(spec.print.bleed_mm) or spec.print.bleed_mm < 0.0:
         errors.append(f"print.bleed_mm ({spec.print.bleed_mm:g}) must be finite and >= 0.")
     if not errors:
@@ -121,14 +228,54 @@ def validate_clamshell_spec(spec: SquishySpec) -> ValidationReport:
         tip_w = cs.chord_mm - 2.0 * taper
         if tip_w < 5.0:
             errors.append(f"Flap tip width ({tip_w:.2f} mm) must be >= 5.0 mm.")
-        # Exact horizontal reach of the bridge-adjacent flap tip toward the bridge midpoint.
         sector = 2.0 * math.pi / cs.side_count
-        reach_x = cs.flap_depth_mm * math.cos(sector) - taper * math.sin(sector)
-        if reach_x >= cs.height_mm * 0.5 - 0.5:
-            errors.append(
-                f"Flaps next to the bridge collide (reach {reach_x:.2f} mm >= half bridge {cs.height_mm * 0.5:.2f} mm); "
-                "reduce side_count or flap_depth_mm."
-            )
+        if cs.flap_bulge_mm > 0.0:
+            tan_taper = math.tan(math.radians(cs.flap_taper_deg))
+            init_slope = cs.flap_bulge_mm * (math.pi / cs.height_mm) - tan_taper
+            bisector_slope = math.tan(sector * 0.5)
+            if init_slope >= bisector_slope - 1e-3:
+                errors.append(
+                    f"flap_bulge_mm ({cs.flap_bulge_mm:g}) is too wide for {cs.side_count}-sided flaps "
+                    f"(initial edge slope {init_slope:.3f} >= bisector {bisector_slope:.3f})."
+                )
+            tip_lim = _bridge_tip_limit(cs)
+            max_reach_x = -float("inf")
+            min_bridge_gap = float("inf")
+            for i in range(1, 65):
+                v = cs.flap_depth_mm * i / 64.0
+                t_v = taper * (v / cs.flap_depth_mm)
+                f_same = _flare_at(v, height=cs.height_mm, depth=cs.flap_depth_mm, bulge=cs.flap_bulge_mm)
+                if f_same - t_v >= v * bisector_slope:
+                    errors.append(f"Adjacent curved flaps collide at depth {v:.2f} mm; reduce flap_bulge_mm.")
+                    break
+                f_br = _flare_at(
+                    v, height=cs.height_mm, depth=cs.flap_depth_mm, bulge=cs.flap_bulge_mm, tip_limit=tip_lim
+                )
+                delta = f_br - t_v
+                xf = v * math.cos(sector) + delta * math.sin(sector)
+                yf = v * math.sin(sector) - delta * math.cos(sector)
+                max_reach_x = max(max_reach_x, xf)
+                if 0.0 <= xf <= cs.height_mm * 0.5:
+                    yb = _flare_at(xf, height=cs.height_mm, depth=cs.height_mm, bulge=cs.flap_bulge_mm)
+                    min_bridge_gap = min(min_bridge_gap, yf - yb)
+            if max_reach_x >= cs.height_mm * 0.5 - 0.3:
+                errors.append(
+                    f"Flaps next to the bridge collide (reach {max_reach_x:.2f} mm >= half bridge "
+                    f"{cs.height_mm * 0.5:.2f} mm); reduce side_count, flap_depth_mm, or flap_bulge_mm."
+                )
+            if min_bridge_gap <= 0.0:
+                errors.append(
+                    f"Curved bridge edge collides with adjacent flap (gap {min_bridge_gap:.2f} mm); "
+                    "reduce flap_bulge_mm."
+                )
+        else:
+            # Exact horizontal reach of the bridge-adjacent flap tip toward the bridge midpoint.
+            reach_x = cs.flap_depth_mm * math.cos(sector) - taper * math.sin(sector)
+            if reach_x >= cs.height_mm * 0.5 - 0.5:
+                errors.append(
+                    f"Flaps next to the bridge collide (reach {reach_x:.2f} mm >= half bridge "
+                    f"{cs.height_mm * 0.5:.2f} mm); reduce side_count or flap_depth_mm."
+                )
     return ValidationReport(errors=errors, warnings=warnings)
 
 
@@ -154,6 +301,9 @@ def build_clamshell_sheets(spec: SquishySpec, skin: SquishySkin) -> ClamshellShe
     height = cs.height_mm
     depth = cs.flap_depth_mm
     taper = depth * math.tan(math.radians(cs.flap_taper_deg))
+    bulge = cs.flap_bulge_mm
+    tip_lim = _bridge_tip_limit(cs) if bulge > 0.0 else None
+    curve_steps = _CURVE_STEPS if bulge > 0.0 else 1
     half_bridge_idx = n // 2
 
     # Build relative to top_origin=(0, 0), then shift by exact outer bbox so any even side_count >= 6 aligns cleanly.
@@ -164,7 +314,14 @@ def build_clamshell_sheets(spec: SquishySpec, skin: SquishySkin) -> ClamshellShe
     raw_folds: list[tuple[Point, Point]] = []
     raw_flaps: list[ClamshellFlap] = []
 
-    def _add_flap_side(half: HalfName, center: Point, seg_idx: int) -> None:
+    def _add_flap_side(
+        half: HalfName,
+        center: Point,
+        seg_idx: int,
+        *,
+        p0_faces_bridge: bool = False,
+        p1_faces_bridge: bool = False,
+    ) -> None:
         a0 = (seg_idx - 0.5) * sector
         a1 = (seg_idx + 0.5) * sector
         mid_a = seg_idx * sector
@@ -172,34 +329,62 @@ def build_clamshell_sheets(spec: SquishySpec, skin: SquishySkin) -> ClamshellShe
         p1 = _polar(center, radius, a1)
         nx, ny = math.cos(mid_a), math.sin(mid_a)
         tx, ty = (p1[0] - p0[0]) / chord, (p1[1] - p0[1]) / chord
-        t0: Point = (p0[0] + nx * depth + tx * taper, p0[1] + ny * depth + ty * taper)
-        t1: Point = (p1[0] + nx * depth - tx * taper, p1[1] + ny * depth - ty * taper)
-        _append_unique(raw_outer, p0)
-        _append_unique(raw_outer, t0)
-        _append_unique(raw_outer, t1)
+        p0_lim = tip_lim if p0_faces_bridge else None
+        p1_lim = tip_lim if p1_faces_bridge else None
+
+        for i in range(curve_steps + 1):
+            v = depth * i / curve_steps
+            off = taper * (v / depth) - _flare_at(v, height=height, depth=depth, bulge=bulge, tip_limit=p0_lim)
+            _append_unique(raw_outer, (p0[0] + nx * v + tx * off, p0[1] + ny * v + ty * off))
+        for i in range(curve_steps, -1, -1):
+            v = depth * i / curve_steps
+            off = taper * (v / depth) - _flare_at(v, height=height, depth=depth, bulge=bulge, tip_limit=p1_lim)
+            _append_unique(raw_outer, (p1[0] + nx * v - tx * off, p1[1] + ny * v - ty * off))
+
         raw_folds.append((p0, p1))
         # Local +x runs p1->p0 (decreasing angle); pair bottom[k] with top[(n//2 - k) % n] when folded shut.
         band_idx = (n - seg_idx) % n if half == "top" else (seg_idx + half_bridge_idx) % n
         raw_flaps.append(
             ClamshellFlap(
-                ctx=_band_ctx(f"flap_{half}_{seg_idx}", band_idx, n, chord, height, bleed),
+                ctx=_band_ctx(f"flap_{half}_{seg_idx}", band_idx, n, chord, height, bleed, side_pad=bulge),
                 half=half,
                 segment_index=seg_idx,
                 p0=p0,
                 p1=p1,
                 mid_angle_rad=mid_a,
+                p0_faces_bridge=p0_faces_bridge,
+                p1_faces_bridge=p1_faces_bridge,
             )
         )
 
+    def _add_bridge_edge(start: Point, end: Point, out_nx: float, out_ny: float) -> None:
+        for i in range(curve_steps + 1):
+            u = i / curve_steps
+            v = height * u
+            f = _flare_at(v, height=height, depth=height, bulge=bulge)
+            px = start[0] + (end[0] - start[0]) * u + out_nx * f
+            py = start[1] + (end[1] - start[1]) * u + out_ny * f
+            _append_unique(raw_outer, (px, py))
+
     for k in range(1, n):
-        _add_flap_side("top", top_origin, k)
+        _add_flap_side(
+            "top",
+            top_origin,
+            k,
+            p0_faces_bridge=(k == 1),
+            p1_faces_bridge=(k == n - 1),
+        )
     top_bridge_p0 = _polar(top_origin, radius, -0.5 * sector)
     top_bridge_p1 = _polar(top_origin, radius, 0.5 * sector)
-    _append_unique(raw_outer, top_bridge_p0)
+    bot_bridge_p0 = _polar(bot_origin, radius, (half_bridge_idx - 0.5) * sector)
+    bot_bridge_p1 = _polar(bot_origin, radius, (half_bridge_idx + 0.5) * sector)
+
+    # Upper bridge edge runs from top_bridge_p0 to bot_bridge_p1, bulging outward (-y).
+    _add_bridge_edge(top_bridge_p0, bot_bridge_p1, 0.0, -1.0)
     raw_folds.append((top_bridge_p0, top_bridge_p1))
     raw_flaps.append(
         ClamshellFlap(
-            ctx=_band_ctx("bridge_0", 0, n, chord, height, bleed),
+            ctx=_band_ctx("bridge_0", 0, n, chord, height, bleed, side_pad=bulge),
             half="top",
             segment_index=0,
             p0=top_bridge_p0,
@@ -211,10 +396,20 @@ def build_clamshell_sheets(spec: SquishySpec, skin: SquishySkin) -> ClamshellShe
 
     bot_order = [((half_bridge_idx + offset) % n) for offset in range(1, n)]
     for k in bot_order:
-        _add_flap_side("bottom", bot_origin, k)
-    bot_bridge_p0 = _polar(bot_origin, radius, (half_bridge_idx - 0.5) * sector)
-    bot_bridge_p1 = _polar(bot_origin, radius, (half_bridge_idx + 0.5) * sector)
-    _append_unique(raw_outer, bot_bridge_p0)
+        _add_flap_side(
+            "bottom",
+            bot_origin,
+            k,
+            p0_faces_bridge=(k == (half_bridge_idx + 1) % n),
+            p1_faces_bridge=(k == (half_bridge_idx - 1) % n),
+        )
+    # Lower bridge edge runs from bot_bridge_p0 back to top_bridge_p1, bulging outward (+y).
+    _add_bridge_edge(bot_bridge_p0, top_bridge_p1, 0.0, 1.0)
+    if (
+        len(raw_outer) > 1
+        and math.hypot(raw_outer[-1][0] - raw_outer[0][0], raw_outer[-1][1] - raw_outer[0][1]) <= 1e-9
+    ):
+        raw_outer.pop()
     raw_folds.append((bot_bridge_p0, bot_bridge_p1))
 
     raw_box = bbox(raw_outer)
@@ -234,6 +429,8 @@ def build_clamshell_sheets(spec: SquishySpec, skin: SquishySkin) -> ClamshellShe
             p1=_shift_pt(f.p1, dx, dy),
             mid_angle_rad=f.mid_angle_rad,
             is_bridge=f.is_bridge,
+            p0_faces_bridge=f.p0_faces_bridge,
+            p1_faces_bridge=f.p1_faces_bridge,
         )
         for f in raw_flaps
     )
@@ -257,16 +454,39 @@ def build_clamshell_sheets(spec: SquishySpec, skin: SquishySkin) -> ClamshellShe
     bot_paint_depth = min(depth, max(0.0, height - depth) + bleed)
     for f in flaps:
         if f.is_bridge:
+            bridge_pts = _bridge_clip_local(chord, height, bulge, n, bleed=bleed)
             defs.append(
-                f'<clipPath id="clip-{f.ctx.part_id}">'
-                f'<rect x="{fmt(-bleed)}" y="{fmt(-bleed)}" '
-                f'width="{fmt(chord + 2.0 * bleed)}" height="{fmt(height + 2.0 * bleed)}"/></clipPath>'
+                f'<clipPath id="clip-{f.ctx.part_id}"><path d="{path_d(bridge_pts, closed=True)}"/></clipPath>'
             )
         elif f.half == "top":
-            trap = _flap_trapezoid_local(chord, depth, taper, v_top=-bleed, v_bottom=depth + bleed, side_pad=bleed)
+            trap = _flap_clip_local(
+                chord,
+                height,
+                depth,
+                taper,
+                bulge,
+                n,
+                v_top=-bleed,
+                v_bottom=depth + bleed,
+                side_pad=bleed,
+                p0_tip_limit=tip_lim if f.p0_faces_bridge else None,
+                p1_tip_limit=tip_lim if f.p1_faces_bridge else None,
+            )
             defs.append(f'<clipPath id="clip-{f.ctx.part_id}"><path d="{path_d(trap, closed=True)}"/></clipPath>')
         else:
-            trap = _flap_trapezoid_local(chord, depth, taper, v_top=-bleed, v_bottom=bot_paint_depth, side_pad=bleed)
+            trap = _flap_clip_local(
+                chord,
+                height,
+                depth,
+                taper,
+                bulge,
+                n,
+                v_top=-bleed,
+                v_bottom=bot_paint_depth,
+                side_pad=bleed,
+                p0_tip_limit=tip_lim if f.p0_faces_bridge else None,
+                p1_tip_limit=tip_lim if f.p1_faces_bridge else None,
+            )
             defs.append(f'<clipPath id="clip-{f.ctx.part_id}"><path d="{path_d(trap, closed=True)}"/></clipPath>')
 
     defs.extend(skin.svg_defs(cap_ctxs))
@@ -329,8 +549,9 @@ def build_clamshell_sheets(spec: SquishySpec, skin: SquishySkin) -> ClamshellShe
     body.append(draw_ruler(vr_x, vr_y, ruler_len, vertical=True))
     body.append(draw_ruler(hr_x, hr_y, ruler_len, vertical=False))
 
+    bulge_note = f" · 곡선 +{bulge:g}mm" if bulge > 0.0 else ""
     guide_lines = [
-        f"한 덩어리 {n}각 Ø{cs.diameter_mm:g} × {height:g}mm · 날개 {depth:g}mm(겹침 {cs.overlap_mm:g}mm) · 권장 {spec.paper.gsm}g/m²",
+        f"한 덩어리 {n}각 Ø{cs.diameter_mm:g} × {height:g}mm · 날개 {depth:g}mm(겹침 {cs.overlap_mm:g}mm{bulge_note}) · 권장 {spec.paper.gsm}g/m²",
         "1. 뒷판 날개의 흰 풀칠 면을 빼고 인쇄면에 투명 테이프를 붙인 뒤 바깥 실선을 따라 자릅니다.",
         "2. 점선을 모두 인쇄면 반대쪽으로 90° 접습니다.",
         "3. 날개 1~2칸을 남기고 뒷판 흰 풀칠 면에 풀칠해 앞판 날개를 겹쳐 붙입니다.",
